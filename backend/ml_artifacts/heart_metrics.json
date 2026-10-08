@@ -1,0 +1,46 @@
+{
+  "model_name": "Heart Disease Risk Predictor",
+  "version": "v1.0.0",
+  "dataset": "Cleveland Heart Disease Standard (n=1200)",
+  "features": [
+    "age",
+    "sex",
+    "chest_pain_type",
+    "resting_bp",
+    "cholesterol",
+    "fasting_bs",
+    "resting_ecg",
+    "max_hr",
+    "exercise_angina",
+    "oldpeak",
+    "st_slope"
+  ],
+  "feature_importances": {
+    "age": 0.1391,
+    "sex": 0.0421,
+    "chest_pain_type": 0.1254,
+    "resting_bp": 0.0715,
+    "cholesterol": 0.0743,
+    "fasting_bs": 0.0066,
+    "resting_ecg": 0.0109,
+    "max_hr": 0.2235,
+    "exercise_angina": 0.1271,
+    "oldpeak": 0.1682,
+    "st_slope": 0.0114
+  },
+  "accuracy": 0.9167,
+  "precision": 0.9087,
+  "recall": 1.0,
+  "f1_score": 0.9522,
+  "roc_auc": 0.9789,
+  "confusion_matrix": [
+    [
+      21,
+      20
+    ],
+    [
+      0,
+      199
+    ]
+  ]
+}

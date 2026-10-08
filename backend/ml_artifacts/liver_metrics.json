@@ -1,0 +1,44 @@
+{
+  "model_name": "Liver Disease Risk Predictor",
+  "version": "v1.0.0",
+  "dataset": "ILPD Benchmark (n=1100)",
+  "features": [
+    "age",
+    "gender",
+    "total_bilirubin",
+    "direct_bilirubin",
+    "alkaline_phosphotase",
+    "alamine_aminotransferase",
+    "aspartate_aminotransferase",
+    "total_proteins",
+    "albumin",
+    "albumin_and_globulin_ratio"
+  ],
+  "feature_importances": {
+    "age": 0.0172,
+    "gender": 0.0024,
+    "total_bilirubin": 0.1783,
+    "direct_bilirubin": 0.1205,
+    "alkaline_phosphotase": 0.0273,
+    "alamine_aminotransferase": 0.2077,
+    "aspartate_aminotransferase": 0.3032,
+    "total_proteins": 0.0228,
+    "albumin": 0.0808,
+    "albumin_and_globulin_ratio": 0.0398
+  },
+  "accuracy": 0.9182,
+  "precision": 0.7667,
+  "recall": 0.6765,
+  "f1_score": 0.7188,
+  "roc_auc": 0.9722,
+  "confusion_matrix": [
+    [
+      179,
+      7
+    ],
+    [
+      11,
+      23
+    ]
+  ]
+}

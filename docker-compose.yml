@@ -1,0 +1,54 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: cois-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cois_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cois_secure_pass_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-cois_clinical_db}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cois_admin -d cois_clinical_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../docker/Dockerfile.backend
+    container_name: cois-backend
+    environment:
+      - DATABASE_URL=postgresql://cois_admin:cois_secure_pass_2026@db:5432/cois_clinical_db
+      - SECRET_KEY=${SECRET_KEY:-cois-clinical-super-secret-key-2026-production-grade}
+      - UPLOAD_DIR=/app/uploads
+      - ML_ARTIFACTS_DIR=/app/ml_artifacts
+    volumes:
+      - ./backend/uploads:/app/uploads
+      - ./backend/ml_artifacts:/app/ml_artifacts
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../docker/Dockerfile.frontend
+    container_name: cois-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  pgdata:

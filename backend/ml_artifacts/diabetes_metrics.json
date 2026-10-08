@@ -1,0 +1,38 @@
+{
+  "model_name": "Diabetes Risk Predictor",
+  "version": "v1.0.0",
+  "dataset": "Pima Diabetes Benchmark Standard (n=1200)",
+  "features": [
+    "glucose",
+    "blood_pressure",
+    "skin_thickness",
+    "insulin",
+    "bmi",
+    "dpf",
+    "age"
+  ],
+  "feature_importances": {
+    "glucose": 0.6889,
+    "blood_pressure": 0.0413,
+    "skin_thickness": 0.0252,
+    "insulin": 0.0243,
+    "bmi": 0.0408,
+    "dpf": 0.0689,
+    "age": 0.1106
+  },
+  "accuracy": 0.9167,
+  "precision": 0.9388,
+  "recall": 0.8679,
+  "f1_score": 0.902,
+  "roc_auc": 0.9854,
+  "confusion_matrix": [
+    [
+      128,
+      6
+    ],
+    [
+      14,
+      92
+    ]
+  ]
+}
