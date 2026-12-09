@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Optional, List
 
 from app.database import get_db
-from app.models import ClinicalOrchestration, User, UserRole, ReviewStatus, PatientProfile
+from app.models import ClinicalOrchestration, User, UserRole, ReviewStatus, PatientProfile, ClinicalNote, FollowUp, FollowUpPriority
 from app.schemas import OrchestrationRequest, DoctorReviewSignOffRequest, ClinicalOrchestrationResponse
 from app.agents.clinical_orchestration_agent import ClinicalOrchestrationAgent
 from app.security import get_current_user, require_role
@@ -25,13 +25,19 @@ def trigger_clinical_orchestration(
     Synthesizes patient intake, symptoms, lab values, ML disease models, X-Ray Grad-CAM,
     drug interactions, and clinical guidelines into a unified decision-support brief.
     """
+    target_pid = req.patient_id
+    if current_user.role == UserRole.PATIENT:
+        if not current_user.patient_profile:
+            raise HTTPException(status_code=400, detail="Patient profile not initialized.")
+        target_pid = current_user.patient_profile.id
+
     doc_id = None
     if current_user.role in [UserRole.DOCTOR, UserRole.ADMIN] and current_user.doctor_profile:
         doc_id = current_user.doctor_profile.id
 
     try:
         orch_record = orchestration_agent.orchestrate_patient_case(
-            patient_id=req.patient_id,
+            patient_id=target_pid,
             db=db,
             doctor_id=doc_id,
             ad_hoc_symptoms=req.notes
@@ -42,11 +48,11 @@ def trigger_clinical_orchestration(
     log_audit_event(
         db, action="RUN_CLINICAL_ORCHESTRATION", resource_type="ClinicalOrchestration",
         resource_id=str(orch_record.id), user=current_user,
-        details={"patient_id": req.patient_id, "risk_level": orch_record.overall_risk_level}
+        details={"patient_id": target_pid, "risk_level": orch_record.overall_risk_level}
     )
 
     # Notify patient and assigned doctor
-    patient = db.query(PatientProfile).filter(PatientProfile.id == req.patient_id).first()
+    patient = db.query(PatientProfile).filter(PatientProfile.id == target_pid).first()
     if patient:
         send_notification(
             db, user_id=patient.user_id,
@@ -68,7 +74,8 @@ def trigger_clinical_orchestration(
         "imaging": orch_record.imaging_summary,
         "drug_interactions": orch_record.drug_interactions_flagged,
         "treatment_options": orch_record.evidence_based_treatment_options,
-        "follow_up_plan": orch_record.follow_up_recommendations
+        "follow_up_plan": orch_record.follow_up_recommendations,
+        "soap_draft": orch_record.soap_draft  # Include SOAP draft
     }
 
 @router.get("/")
@@ -161,6 +168,10 @@ def get_latest_patient_orchestration(
     db: Session = Depends(get_db)
 ):
     """Retrieves the most recent clinical orchestration brief for a specified patient."""
+    if current_user.role == UserRole.PATIENT:
+        if not current_user.patient_profile or patient_id != current_user.patient_profile.id:
+            raise HTTPException(status_code=403, detail="Not authorized to access this patient's orchestration brief.")
+
     orch = (
         db.query(ClinicalOrchestration)
         .filter(ClinicalOrchestration.patient_id == patient_id)
@@ -185,6 +196,7 @@ def get_latest_patient_orchestration(
         "drug_interactions": orch.drug_interactions_flagged,
         "treatment_options": orch.evidence_based_treatment_options,
         "follow_up_plan": orch.follow_up_recommendations,
+        "soap_draft": orch.soap_draft,  # Include SOAP draft
         "review_status": orch.doctor_review_status.value,
         "doctor_decision_notes": orch.doctor_decision_notes,
         "reviewed_at": orch.reviewed_at.strftime("%Y-%m-%d %H:%M") if orch.reviewed_at else None,
@@ -202,6 +214,10 @@ def get_orchestration_brief(
     if not orch:
         raise HTTPException(status_code=404, detail="Clinical orchestration brief not found.")
 
+    if current_user.role == UserRole.PATIENT:
+        if not current_user.patient_profile or orch.patient_id != current_user.patient_profile.id:
+            raise HTTPException(status_code=403, detail="Not authorized to view this clinical orchestration brief.")
+
     patient = orch.patient
     return {
         "id": orch.id,
@@ -217,6 +233,7 @@ def get_orchestration_brief(
         "drug_interactions": orch.drug_interactions_flagged,
         "treatment_options": orch.evidence_based_treatment_options,
         "follow_up_plan": orch.follow_up_recommendations,
+        "soap_draft": orch.soap_draft,  # Include SOAP draft
         "review_status": orch.doctor_review_status.value,
         "doctor_decision_notes": orch.doctor_decision_notes,
         "reviewed_at": orch.reviewed_at.strftime("%Y-%m-%d %H:%M") if orch.reviewed_at else None,
@@ -233,10 +250,15 @@ def doctor_review_sign_off(
     """
     Mandatory Physician Governance Endpoint:
     Allows qualified medical doctor to APPROVE, REJECT, or MODIFY the AI clinical orchestration brief.
+    Optionally commits a signed Clinical SOAP Note and creates Follow-Up records.
     """
     orch = db.query(ClinicalOrchestration).filter(ClinicalOrchestration.id == orchestration_id).first()
     if not orch:
         raise HTTPException(status_code=404, detail="Clinical orchestration brief not found.")
+
+    if current_user.role == UserRole.PATIENT:
+        if not current_user.patient_profile or orch.patient_id != current_user.patient_profile.id:
+            raise HTTPException(status_code=403, detail="Not authorized to view this clinical orchestration brief.")
 
     doc_id = current_user.doctor_profile.id if current_user.doctor_profile else None
     
@@ -246,10 +268,55 @@ def doctor_review_sign_off(
     orch.reviewed_at = datetime.utcnow()
     db.commit()
 
+    # If doctor checks "Commit to Signed Clinical SOAP Note" and status is APPROVED or MODIFIED
+    created_records = {}
+    if sign_off.commit_to_soap and sign_off.status in [ReviewStatus.APPROVED, ReviewStatus.MODIFIED]:
+        # Create signed ClinicalNote (SOAP)
+        soap = orch.soap_draft or {}
+        clinical_note = ClinicalNote(
+            patient_id=orch.patient_id,
+            doctor_id=doc_id,
+            note_type="SOAP",
+            subjective=soap.get("subjective", ""),
+            objective=soap.get("objective", ""),
+            assessment=soap.get("assessment", ""),
+            plan=sign_off.modified_plan or soap.get("plan", ""),
+            is_signed=True,
+            created_at=datetime.utcnow()
+        )
+        db.add(clinical_note)
+        db.flush()
+        
+        # Create FollowUp record from orchestration recommendations
+        if orch.follow_up_recommendations:
+            # Determine priority based on risk level
+            priority_map = {"CRITICAL": FollowUpPriority.CRITICAL, "HIGH": FollowUpPriority.URGENT, "MODERATE": FollowUpPriority.URGENT, "LOW": FollowUpPriority.ROUTINE}
+            priority = priority_map.get(orch.overall_risk_level, FollowUpPriority.ROUTINE)
+            
+            # Target date: 7 days for urgent, 30 days for routine
+            from datetime import timedelta
+            target_days = 7 if priority in [FollowUpPriority.CRITICAL, FollowUpPriority.URGENT] else 30
+            
+            followup = FollowUp(
+                patient_id=orch.patient_id,
+                doctor_id=doc_id,
+                target_date=datetime.utcnow() + timedelta(days=target_days),
+                status="PENDING",
+                priority=priority,
+                plan_details="; ".join(orch.follow_up_recommendations),
+                created_at=datetime.utcnow()
+            )
+            db.add(followup)
+            db.flush()
+            created_records["followup_id"] = followup.id
+        
+        db.commit()
+        created_records["clinical_note_id"] = clinical_note.id
+
     log_audit_event(
         db, action=f"DOCTOR_SIGN_OFF_{sign_off.status.value}", resource_type="ClinicalOrchestration",
         resource_id=str(orch.id), user=current_user,
-        details={"status": sign_off.status.value, "notes": sign_off.doctor_decision_notes}
+        details={"status": sign_off.status.value, "notes": sign_off.doctor_decision_notes, "committed_soap": sign_off.commit_to_soap, "created_records": created_records}
     )
 
     # Notify patient of physician review
@@ -265,5 +332,7 @@ def doctor_review_sign_off(
         "message": f"Clinical orchestration has been signed off as {sign_off.status.value}.",
         "orchestration_id": orch.id,
         "status": orch.doctor_review_status.value,
-        "reviewed_at": orch.reviewed_at
+        "reviewed_at": orch.reviewed_at,
+        "committed_soap": sign_off.commit_to_soap,
+        "created_records": created_records
     }

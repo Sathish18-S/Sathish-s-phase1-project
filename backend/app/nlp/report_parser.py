@@ -1,7 +1,22 @@
 import os
 import re
-from typing import Dict, List, Any, Optional
+import cv2
+import numpy as np
+from typing import Dict, List, Any, Optional, Tuple
 from PIL import Image
+import io
+
+try:
+    import pypdfium2 as pdfium
+    PDFium_AVAILABLE = True
+except ImportError:
+    PDFium_AVAILABLE = False
+
+try:
+    from pdf2image import convert_from_path
+    PDF2IMAGE_AVAILABLE = True
+except ImportError:
+    PDF2IMAGE_AVAILABLE = False
 
 # Common clinical reference intervals (standard adult laboratory guidelines)
 REFERENCE_RANGES = {
@@ -78,45 +93,152 @@ PARAM_PATTERNS = {
     ]
 }
 
-def extract_text_from_file(file_path: str) -> str:
-    """Extracts raw text from PDF or image file with multi-engine OCR fallback."""
+# Prescription medication patterns
+MEDICATION_PATTERNS = {
+    # Common medications with dosage patterns
+    "generic": [
+        r"(?:tab|tablet|cap|capsule|inj|injection|syrup|susp)\.?\s+([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(\d+(?:\.\d+)?)\s*(?:mg|ml|g|mcg|units?)",
+        r"([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(\d+(?:\.\d+)?)\s*(?:mg|ml|g|mcg|units?)\s*(?:daily|bd|tid|qid|od|hs|prn|bid|tid|qid)",
+        r"([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(\d+(?:\.\d+)?)\s*(?:mg|ml|g|mcg|units?)"
+    ]
+}
+
+def preprocess_image_for_ocr(image: Image.Image) -> Image.Image:
+    """Apply OpenCV preprocessing pipeline for better OCR accuracy."""
+    # Convert PIL to OpenCV
+    cv_image = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
+    
+    # 1. Grayscale conversion
+    gray = cv2.cvtColor(cv_image, cv2.COLOR_BGR2GRAY)
+    
+    # 2. Noise reduction - bilateral filter preserves edges
+    denoised = cv2.bilateralFilter(gray, 9, 75, 75)
+    
+    # 3. Deskewing via minAreaRect
+    coords = np.column_stack(np.where(denoised < 255))
+    if len(coords) > 0:
+        angle = cv2.minAreaRect(coords)[-1]
+        if angle < -45:
+            angle = 90 + angle
+        if abs(angle) > 0.5:  # Only rotate if significant skew
+            (h, w) = denoised.shape[:2]
+            center = (w // 2, h // 2)
+            M = cv2.getRotationMatrix2D(center, angle, 1.0)
+            denoised = cv2.warpAffine(denoised, M, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    
+    # 4. CLAHE (Contrast Limited Adaptive Histogram Equalization)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    enhanced = clahe.apply(denoised)
+    
+    # 5. Adaptive thresholding for binarization
+    binary = cv2.adaptiveThreshold(enhanced, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
+                                    cv2.THRESH_BINARY, 31, 10)
+    
+    # Convert back to PIL
+    return Image.fromarray(binary)
+
+def extract_text_from_file(file_path: str) -> Tuple[str, Dict[str, Any]]:
+    """Extracts raw text from PDF or image file with multi-engine OCR fallback.
+    Returns tuple of (extracted_text, diagnostic_metadata).
+    """
     _, ext = os.path.splitext(file_path.lower())
+    diagnostic_info = {
+        "ocr_engine": None,
+        "preprocessing_applied": False,
+        "pages_processed": 0,
+        "warnings": []
+    }
     
     if ext == ".pdf":
+        # Try PyPDF2 first for text-based PDFs
         try:
             import PyPDF2
             text = ""
             with open(file_path, "rb") as f:
                 reader = PyPDF2.PdfReader(f)
+                diagnostic_info["pages_processed"] = len(reader.pages)
                 for page in reader.pages:
                     extracted = page.extract_text()
                     if extracted:
                         text += extracted + "\n"
             if len(text.strip()) > 20:
-                return text
+                diagnostic_info["ocr_engine"] = "PyPDF2"
+                return text, diagnostic_info
         except Exception as e:
-            print(f"PyPDF2 error: {e}")
-            
-    # For images (or scanned PDFs where PyPDF2 returns empty text)
+            diagnostic_info["warnings"].append(f"PyPDF2 error: {str(e)}")
+        
+        # Try pypdfium2 for scanned PDFs
+        if PDFium_AVAILABLE:
+            try:
+                pdf = pdfium.PdfDocument(file_path)
+                diagnostic_info["pages_processed"] = len(pdf)
+                text = ""
+                for i in range(len(pdf)):
+                    page = pdf[i]
+                    pil_image = page.render(scale=2.0).to_pil()
+                    # Preprocess for OCR
+                    processed = preprocess_image_for_ocr(pil_image)
+                    diagnostic_info["preprocessing_applied"] = True
+                    
+                    import pytesseract
+                    ocr_text = pytesseract.image_to_string(processed)
+                    text += ocr_text + "\n"
+                
+                if len(text.strip()) > 20:
+                    diagnostic_info["ocr_engine"] = "pypdfium2 + Tesseract (preprocessed)"
+                    return text, diagnostic_info
+            except Exception as e:
+                diagnostic_info["warnings"].append(f"pypdfium2 error: {str(e)}")
+        
+        # Try pdf2image as fallback
+        if PDF2IMAGE_AVAILABLE:
+            try:
+                images = convert_from_path(file_path, dpi=200)
+                diagnostic_info["pages_processed"] = len(images)
+                text = ""
+                for img in images:
+                    processed = preprocess_image_for_ocr(img)
+                    diagnostic_info["preprocessing_applied"] = True
+                    
+                    import pytesseract
+                    ocr_text = pytesseract.image_to_string(processed)
+                    text += ocr_text + "\n"
+                
+                if len(text.strip()) > 20:
+                    diagnostic_info["ocr_engine"] = "pdf2image + Tesseract (preprocessed)"
+                    return text, diagnostic_info
+            except Exception as e:
+                diagnostic_info["warnings"].append(f"pdf2image error: {str(e)}")
+    
+    # For images (or scanned PDFs where above methods failed)
     try:
-        import pytesseract
         image = Image.open(file_path)
-        ocr_text = pytesseract.image_to_string(image)
+        processed = preprocess_image_for_ocr(image)
+        diagnostic_info["preprocessing_applied"] = True
+        
+        import pytesseract
+        ocr_text = pytesseract.image_to_string(processed)
         if len(ocr_text.strip()) > 5:
-            return ocr_text
+            diagnostic_info["ocr_engine"] = "Tesseract (preprocessed)"
+            return ocr_text, diagnostic_info
     except Exception as e:
-        print(f"OCR warning: {e}. Utilizing embedded text extraction.")
+        diagnostic_info["warnings"].append(f"OCR error: {str(e)}")
+        # Check if tesseract binary is missing
+        if "tesseract" in str(e).lower() or "not found" in str(e).lower():
+            diagnostic_info["warnings"].append("CRITICAL: Tesseract OCR binary not found in PATH. Install tesseract-ocr for image/PDF text extraction.")
 
     # Fallback: Check if file has accompanying plain text or read directly if ASCII
     try:
         with open(file_path, "r", errors="ignore") as f:
             content = f.read()
             if len(content.strip()) > 20:
-                return content
+                diagnostic_info["ocr_engine"] = "Raw text fallback"
+                return content, diagnostic_info
     except Exception:
         pass
 
-    return "CLINICAL LABORATORY REPORT\nPatient Report Recorded."
+    diagnostic_info["warnings"].append("All extraction methods returned minimal text. File may be corrupted, password-protected, or contain only non-text elements.")
+    return "CLINICAL LABORATORY REPORT\nPatient Report Recorded.", diagnostic_info
 
 def parse_lab_values(raw_text: str) -> List[Dict[str, Any]]:
     """Extracts clinical laboratory values, matches normal ranges, and flags abnormalities."""
@@ -167,3 +289,52 @@ def parse_lab_values(raw_text: str) -> List[Dict[str, Any]]:
             })
             
     return results
+
+def extract_medications(raw_text: str) -> List[Dict[str, Any]]:
+    """Extract medication names and dosages from prescription text."""
+    medications = []
+    text_lower = raw_text.lower()
+    
+    # Common medication name patterns with dosage
+    med_patterns = [
+        r"(?:tab|tablet|cap|capsule|inj|injection)\.?\s+([A-Za-z][A-Za-z\s]+?)\s+(\d+(?:\.\d+)?)\s*(?:mg|ml|g|mcg|units?)",
+        r"([A-Za-z][A-Za-z\s]+?)\s+(\d+(?:\.\d+)?)\s*(?:mg|ml|g|mcg|units?)\s*(?:daily|bd|tid|qid|od|hs|prn|bid|tid|qid)",
+        r"([A-Za-z][A-Za-z\s]+?)\s+(\d+(?:\.\d+)?)\s*(?:mg|ml|g|mcg|units?)(?:\s|$|\n)",
+    ]
+    
+    for pattern in med_patterns:
+        matches = re.finditer(pattern, text_lower, re.IGNORECASE)
+        for match in matches:
+            med_name = match.group(1).strip().title()
+            dosage = match.group(2).strip()
+            # Filter out false positives
+            if len(med_name) > 2 and med_name.lower() not in ['the', 'and', 'for', 'with', 'patient', 'take', 'mg', 'ml']:
+                medications.append({
+                    "medication_name": med_name,
+                    "dosage": dosage,
+                    "raw_match": match.group(0)
+                })
+    
+    # Deduplicate by medication name
+    seen = set()
+    unique_meds = []
+    for med in medications:
+        key = med["medication_name"].lower()
+        if key not in seen:
+            seen.add(key)
+            unique_meds.append(med)
+    
+    return unique_meds
+
+def parse_clinical_document(file_path: str) -> Dict[str, Any]:
+    """Main entry point: extract text, parse labs, and extract medications."""
+    text, diagnostic_info = extract_text_from_file(file_path)
+    lab_results = parse_lab_values(text)
+    medications = extract_medications(text)
+    
+    return {
+        "raw_text": text,
+        "lab_results": lab_results,
+        "extracted_medications": medications,
+        "diagnostic_info": diagnostic_info
+    }

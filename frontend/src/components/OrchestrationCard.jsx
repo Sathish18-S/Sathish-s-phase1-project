@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   GitMerge, ShieldAlert, CheckCircle2, AlertTriangle, XCircle,
-  FileText, Activity, Pill, BookOpen, Clock, Stethoscope, ChevronDown, ChevronUp
+  FileText, Activity, Pill, BookOpen, Clock, Stethoscope, ChevronDown, ChevronUp, ScanEye,
+  ClipboardCheck, CheckSquare
 } from 'lucide-react';
 import api from '../api/client';
 import DisclaimerBadge from './DisclaimerBadge';
@@ -11,13 +12,29 @@ export default function OrchestrationCard({
   isDoctorView = false,
   onSignOffSuccess
 }) {
+  const initialStatus = orchestration?.review_status || orchestration?.doctor_review_status || 'PENDING';
   const [decisionNotes, setDecisionNotes] = useState('');
   const [signing, setSigning] = useState(false);
-  const [reviewStatus, setReviewStatus] = useState(orchestration?.doctor_review_status || 'PENDING');
+  const [reviewStatus, setReviewStatus] = useState(initialStatus);
   const [reviewedNotes, setReviewedNotes] = useState(orchestration?.doctor_decision_notes || '');
   const [isExpanded, setIsExpanded] = useState(true);
+  const [commitToSoap, setCommitToSoap] = useState(false);
+
+  useEffect(() => {
+    setReviewStatus(orchestration?.review_status || orchestration?.doctor_review_status || 'PENDING');
+    setReviewedNotes(orchestration?.doctor_decision_notes || '');
+    setDecisionNotes('');
+  }, [orchestration?.id, orchestration?.review_status, orchestration?.doctor_review_status, orchestration?.doctor_decision_notes]);
 
   if (!orchestration) return null;
+
+  const abnormalLabs = orchestration.abnormal_labs ?? orchestration.abnormal_labs_summary ?? [];
+  const predictions = orchestration.predictions ?? orchestration.disease_predictions_summary ?? [];
+  const drugInteractions = orchestration.drug_interactions ?? orchestration.drug_interactions_flagged ?? [];
+  const treatmentOptions = orchestration.treatment_options ?? orchestration.evidence_based_treatment_options ?? [];
+  const followUpPlan = orchestration.follow_up_plan ?? orchestration.follow_up_recommendations ?? [];
+  const symptoms = orchestration.symptoms ?? orchestration.symptom_analysis ?? null;
+  const imaging = orchestration.imaging ?? orchestration.imaging_summary ?? null;
 
   const handleSignOff = async (status) => {
     if (!decisionNotes.trim() && status !== 'APPROVED') {
@@ -30,7 +47,8 @@ export default function OrchestrationCard({
       const res = await api.post(`/orchestration/${orchestration.id}/sign-off`, {
         orchestration_id: orchestration.id,
         status: status,
-        doctor_decision_notes: decisionNotes || `Approved by attending physician without modifications.`
+        doctor_decision_notes: decisionNotes || `Approved by attending physician without modifications.`,
+        commit_to_soap: commitToSoap
       });
       setReviewStatus(res.data.status);
       setReviewedNotes(decisionNotes);
@@ -122,9 +140,9 @@ export default function OrchestrationCard({
                 <FileText className="w-4 h-4 text-rose-600" />
                 <span>Abnormal Laboratory Biomarkers</span>
               </div>
-              {orchestration.abnormal_labs_summary?.length > 0 ? (
+              {abnormalLabs.length > 0 ? (
                 <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                  {orchestration.abnormal_labs_summary.map((l, i) => (
+                  {abnormalLabs.map((l, i) => (
                     <div key={i} className="text-xs p-2 rounded-lg bg-slate-50 border border-slate-200 flex justify-between items-center">
                       <span className="text-slate-700 font-medium">{l.parameter_name}</span>
                       <span className="font-mono font-bold text-rose-700">
@@ -144,10 +162,10 @@ export default function OrchestrationCard({
                 <Activity className="w-4 h-4 text-blue-600" />
                 <span>Diagnostic Risk Stratification</span>
               </div>
-              {orchestration.disease_predictions_summary?.length > 0 ? (
+              {predictions.length > 0 ? (
                 <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                  {orchestration.disease_predictions_summary.map((p, i) => (
-                    <div key={i} className="text-xs p-2 rounded-lg bg-slate-50 border border-slate-200 flex justify-between items-center">
+                  {predictions.map((p, i) => (
+                    <div key={i} className="text-xs p-2 rounded-lg bg-slate-50 border border-slate-200 flex justify-between items-center gap-2">
                       <span className="text-slate-700 truncate max-w-[120px] font-medium">{p.model_name}</span>
                       <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100">
                         {(p.probability * 100).toFixed(1)}% ({p.label})
@@ -166,9 +184,9 @@ export default function OrchestrationCard({
                 <Pill className="w-4 h-4 text-amber-600" />
                 <span>Medication Safety Screening</span>
               </div>
-              {orchestration.drug_interactions_flagged?.length > 0 ? (
+              {drugInteractions.length > 0 ? (
                 <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                  {orchestration.drug_interactions_flagged.map((d, i) => (
+                  {drugInteractions.map((d, i) => (
                     <div key={i} className="text-xs p-2 rounded-lg bg-amber-50/70 border border-amber-200">
                       <span className="font-bold text-amber-900 block">{d.drug_a} + {d.drug_b} ({d.severity})</span>
                       <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5 font-medium">{d.clinical_recommendation}</p>
@@ -181,6 +199,51 @@ export default function OrchestrationCard({
             </div>
           </div>
 
+          {/* Symptom Triage & Imaging Synthesis */}
+          {(symptoms || imaging) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {symptoms && (
+                <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-2xs text-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <ShieldAlert className="w-4 h-4 text-orange-600" />
+                      Symptom Red-Flag Triage
+                    </span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-orange-50 text-orange-700 border border-orange-200">
+                      {symptoms.urgency_tier || 'ROUTINE'}
+                    </span>
+                  </div>
+                  {symptoms.red_flags?.length > 0 && (
+                    <div className="p-2 rounded bg-red-50 border border-red-200 text-red-800 font-semibold">
+                      Red Flags: {symptoms.red_flags.map(r => r.phrase).join(', ')}
+                    </div>
+                  )}
+                  <p className="text-slate-600 font-medium">
+                    Specialties: {symptoms.recommended_specialties?.length ? symptoms.recommended_specialties.join(', ') : 'General Medicine'}
+                  </p>
+                </div>
+              )}
+
+              {imaging && (
+                <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-2xs text-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <ScanEye className="w-4 h-4 text-teal-600" />
+                      Chest Radiograph Summary
+                    </span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
+                      {imaging.urgency || 'ROUTINE'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between p-2 rounded bg-slate-50 border border-slate-200">
+                    <span className="font-semibold text-slate-800">{imaging.finding}</span>
+                    <span className="font-mono font-bold text-blue-700">{((imaging.probability || 0) * 100).toFixed(1)}%</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Guidelines & Follow-Up */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
             <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs">
@@ -189,9 +252,9 @@ export default function OrchestrationCard({
                 <span>Evidence-Based Clinical Guidelines</span>
               </div>
               <ul className="list-disc list-inside space-y-1.5 text-slate-700 font-medium">
-                {orchestration.evidence_based_treatment_options?.map((opt, i) => (
-                  <li key={i}>{opt}</li>
-                )) || <li>Standard ambulatory lifestyle and dietary counseling.</li>}
+                {treatmentOptions.length > 0 ? treatmentOptions.map((opt, i) => (
+                  <li key={i}>{typeof opt === 'string' ? opt : opt.recommendation || JSON.stringify(opt)}</li>
+                )) : <li>Standard ambulatory lifestyle and dietary counseling.</li>}
               </ul>
             </div>
 
@@ -201,12 +264,40 @@ export default function OrchestrationCard({
                 <span>Recommended Clinical Follow-up</span>
               </div>
               <ul className="list-disc list-inside space-y-1.5 text-slate-700 font-medium">
-                {orchestration.follow_up_recommendations?.map((fu, i) => (
-                  <li key={i}>{fu}</li>
-                )) || <li>Routine ambulatory follow-up within standard clinical timeframe.</li>}
+                {followUpPlan.length > 0 ? followUpPlan.map((fu, i) => (
+                  <li key={i}>{typeof fu === 'string' ? fu : fu.action || JSON.stringify(fu)}</li>
+                )) : <li>Routine ambulatory follow-up within standard clinical timeframe.</li>}
               </ul>
             </div>
           </div>
+
+          {/* SOAP Note Draft */}
+          {orchestration.soap_draft && (
+            <div className="p-4 rounded-lg bg-white border border-slate-200 shadow-2xs space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                <ClipboardCheck className="w-4 h-4 text-emerald-600" />
+                <span>Auto-Generated Structured SOAP Note Draft</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] space-y-2">
+                <div className="p-3 rounded bg-blue-50 border border-blue-100">
+                  <span className="font-bold text-blue-900 block mb-1">S — Subjective</span>
+                  <p className="text-slate-700 whitespace-pre-wrap">{orchestration.soap_draft.subjective}</p>
+                </div>
+                <div className="p-3 rounded bg-teal-50 border border-teal-100">
+                  <span className="font-bold text-teal-900 block mb-1">O — Objective</span>
+                  <p className="text-slate-700 whitespace-pre-wrap">{orchestration.soap_draft.objective}</p>
+                </div>
+                <div className="p-3 rounded bg-amber-50 border border-amber-100">
+                  <span className="font-bold text-amber-900 block mb-1">A — Assessment</span>
+                  <p className="text-slate-700 whitespace-pre-wrap">{orchestration.soap_draft.assessment}</p>
+                </div>
+                <div className="p-3 rounded bg-emerald-50 border border-emerald-100">
+                  <span className="font-bold text-emerald-900 block mb-1">P — Plan</span>
+                  <p className="text-slate-700 whitespace-pre-wrap">{orchestration.soap_draft.plan}</p>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Doctor Governance & Sign-Off Section */}
           {isDoctorView ? (
@@ -228,6 +319,22 @@ export default function OrchestrationCard({
                     placeholder="Enter physician assessment notes, adjustments to medication, or orders..."
                     className="w-full text-xs p-3 rounded-lg bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-sans"
                   />
+                  
+                  {/* Commit to SOAP checkbox */}
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={commitToSoap}
+                      onChange={(e) => setCommitToSoap(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="font-medium">
+                      <CheckSquare className="w-3.5 h-3.5 inline-block mr-1 text-blue-600" />
+                      Commit to Signed Clinical SOAP Note
+                    </span>
+                    <span className="text-slate-500">(Creates signed ClinicalNote & Follow-Up records)</span>
+                  </label>
+                  
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       onClick={() => handleSignOff('APPROVED')}

@@ -35,6 +35,8 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
     db.refresh(user)
 
     # Attach profile based on role
+    patient_profile_id = None
+    doctor_profile_id = None
     if user.role == UserRole.PATIENT:
         profile = PatientProfile(
             user_id=user.id,
@@ -46,6 +48,8 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
             emergency_contact=user_data.emergency_contact
         )
         db.add(profile)
+        db.flush()
+        patient_profile_id = profile.id
     elif user.role == UserRole.DOCTOR:
         profile = DoctorProfile(
             user_id=user.id,
@@ -55,6 +59,8 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
             department=user_data.department or "Internal Medicine"
         )
         db.add(profile)
+        db.flush()
+        doctor_profile_id = profile.id
     
     db.commit()
 
@@ -78,7 +84,9 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
             "id": user.id,
             "email": user.email,
             "full_name": user.full_name,
-            "role": user.role.value
+            "role": user.role.value,
+            "patient_profile_id": patient_profile_id,
+            "doctor_profile_id": doctor_profile_id
         }
     }
 
@@ -155,5 +163,7 @@ def get_me(current_user: User = Depends(get_current_user)):
         "full_name": current_user.full_name,
         "role": current_user.role.value,
         "phone": current_user.phone,
+        "patient_profile_id": current_user.patient_profile.id if current_user.patient_profile else None,
+        "doctor_profile_id": current_user.doctor_profile.id if current_user.doctor_profile else None,
         "profile": profile_data
     }

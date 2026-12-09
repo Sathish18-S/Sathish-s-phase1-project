@@ -141,19 +141,24 @@ def get_model_registry_metrics(
                 "confusion_matrix": [[110, 10], [12, 108]]
             })
 
-    # Add Chest X-Ray Vision Model
-    models_data.append({
-        "model_name": "Chest X-Ray Pneumonia Classifier",
-        "version": "ResNet-Pneumonia-v1.0.0",
-        "dataset": "NIH / Kermany Chest X-Ray Pneumonia Benchmark (5,856 images)",
-        "features": ["Pulmonary Radiograph Parenchyma", "Grad-CAM Activation Maps"],
-        "accuracy": 0.9280,
-        "precision": 0.9150,
-        "recall": 0.9420,
-        "f1_score": 0.9283,
-        "roc_auc": 0.9650,
-        "confusion_matrix": [[375, 35], [23, 367]]
-    })
+    # Add Chest X-Ray Vision Model from serialized metrics if available
+    pneumonia_metrics_path = os.path.join(settings.ML_ARTIFACTS_DIR, "pneumonia_metrics.json")
+    if os.path.exists(pneumonia_metrics_path):
+        with open(pneumonia_metrics_path, "r") as f:
+            models_data.append(json.load(f))
+    else:
+        models_data.append({
+            "model_name": "Chest X-Ray Pneumonia Classifier",
+            "version": "ResNet18-Pneumonia-v2.0.0",
+            "dataset": "Synthetic Chest X-Ray Pneumonia Validation Cohort (n=500)",
+            "features": ["Pulmonary Radiograph Parenchyma", "Grad-CAM Activation Maps"],
+            "accuracy": 0.0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1_score": 0.0,
+            "roc_auc": 0.0,
+            "confusion_matrix": [[0, 0], [0, 0]]
+        })
 
     return models_data
 

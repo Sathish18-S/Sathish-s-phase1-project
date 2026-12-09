@@ -1,16 +1,19 @@
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
+from sqlalchemy.orm import Session
+from app.models import DrugInteraction, PatientProfile, InteractionSeverity
 
 class DrugInteractionAgent:
     """
     Agent 8: Drug Interaction Agent
     Evaluates pairwise and multi-drug combinations against clinically documented
     adverse pharmacology interactions, metabolic competition, and black-box warnings.
+    Supports database-backed interactions with patient allergy and renal safety checks.
     """
     def __init__(self):
         self.name = "DrugInteractionAgent"
-        self.version = "1.0.0"
+        self.version = "2.0.0"
 
-        # Curated clinical pharmacology interaction knowledge base
+        # Curated clinical pharmacology interaction knowledge base (fallback)
         self.known_interactions = [
             {
                 "pair": {"warfarin", "aspirin"},
@@ -74,10 +77,42 @@ class DrugInteractionAgent:
             }
         ]
 
-    def check_interactions(self, medication_list: List[str]) -> Dict[str, Any]:
-        """Evaluates all pairwise combinations of the patient's active medication list."""
+    def _load_db_interactions(self, db: Optional[Session]) -> List[Dict[str, Any]]:
+        """Load interactions from database if session provided."""
+        if db is None:
+            return []
+        
+        interactions = db.query(DrugInteraction).all()
+        return [
+            {
+                "drug_a": i.drug_a_name.lower(),
+                "drug_b": i.drug_b_name.lower(),
+                "severity": i.severity.value,
+                "mechanism": i.mechanism,
+                "recommendation": i.recommendation
+            }
+            for i in interactions
+        ]
+
+    def check_interactions(
+        self, 
+        medication_list: List[str], 
+        db: Optional[Session] = None,
+        patient_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Evaluates all pairwise combinations of the patient's active medication list.
+        
+        Args:
+            medication_list: List of medication names
+            db: Optional database session for DB-backed interactions
+            patient_id: Optional patient ID for allergy and renal safety checks
+        """
         cleaned_meds = [m.strip().lower() for m in medication_list if m and m.strip()]
         detected_interactions = []
+
+        # Load interactions from database if available
+        db_interactions = self._load_db_interactions(db)
+        all_interactions = db_interactions + self.known_interactions
 
         n = len(cleaned_meds)
         for i in range(n):
@@ -85,8 +120,19 @@ class DrugInteractionAgent:
                 med_a = cleaned_meds[i]
                 med_b = cleaned_meds[j]
 
-                for item in self.known_interactions:
-                    pair = item["pair"]
+                for item in all_interactions:
+                    # DB interactions have drug_a/drug_b, fallback has pair
+                    if "drug_a" in item:
+                        pair = {item["drug_a"], item["drug_b"]}
+                        severity = item["severity"]
+                        mechanism = item["mechanism"]
+                        recommendation = item["recommendation"]
+                    else:
+                        pair = item["pair"]
+                        severity = item["severity"]
+                        mechanism = item["mechanism"]
+                        recommendation = item["recommendation"]
+
                     # Check if both drugs match (partial or full string match)
                     match_a = any(d in med_a for d in pair)
                     match_b = any(d in med_b for d in pair)
@@ -95,10 +141,71 @@ class DrugInteractionAgent:
                         detected_interactions.append({
                             "drug_a": med_a.title(),
                             "drug_b": med_b.title(),
-                            "severity": item["severity"],
-                            "mechanism": item["mechanism"],
-                            "clinical_recommendation": item["recommendation"]
+                            "severity": severity,
+                            "mechanism": mechanism,
+                            "clinical_recommendation": recommendation
                         })
+
+        # Patient-specific safety checks
+        allergy_warnings = []
+        renal_warnings = []
+        
+        if patient_id and db:
+            patient = db.query(PatientProfile).filter(PatientProfile.id == patient_id).first()
+            if patient:
+                # Allergy checks
+                if patient.allergies:
+                    allergy_list = [a.strip().lower() for a in patient.allergies.split(",")]
+                    for med in cleaned_meds:
+                        for allergy in allergy_list:
+                            if allergy and allergy in med:
+                                allergy_warnings.append({
+                                    "medication": med.title(),
+                                    "allergy": allergy.title(),
+                                    "severity": "CRITICAL",
+                                    "message": f"Patient has documented {allergy} allergy. {med.title()} may trigger allergic reaction."
+                                })
+                
+                # Renal safety checks - check latest creatinine/eGFR labs
+                from app.models import LabResult
+                latest_creat = db.query(LabResult).filter(
+                    LabResult.patient_id == patient_id,
+                    LabResult.parameter_name.ilike("%creatinine%")
+                ).order_by(LabResult.test_date.desc()).first()
+                
+                latest_egfr = db.query(LabResult).filter(
+                    LabResult.patient_id == patient_id,
+                    LabResult.parameter_name.ilike("%egfr%")
+                ).order_by(LabResult.test_date.desc()).first()
+                
+                creatinine = latest_creat.measured_value if latest_creat else None
+                egfr = latest_egfr.measured_value if latest_egfr else None
+                
+                # Flag nephrotoxic medications if renal impairment
+                nephrotoxic_meds = {
+                    "metformin": {"creat_threshold": 1.4, "egfr_threshold": 45, "risk": "Lactic acidosis risk with renal impairment"},
+                    "ibuprofen": {"creat_threshold": 1.4, "egfr_threshold": 45, "risk": "NSAID nephrotoxicity, acute kidney injury"},
+                    "naproxen": {"creat_threshold": 1.4, "egfr_threshold": 45, "risk": "NSAID nephrotoxicity, acute kidney injury"},
+                    "gentamicin": {"creat_threshold": 1.4, "egfr_threshold": 45, "risk": "Aminoglycoside nephrotoxicity"},
+                    "vancomycin": {"creat_threshold": 1.4, "egfr_threshold": 45, "risk": "Nephrotoxicity, monitor trough levels"},
+                    "ace inhibitor": {"creat_threshold": 1.4, "egfr_threshold": 45, "risk": "ACEi/ARB may worsen renal function in bilateral renal artery stenosis"},
+                    "lisinopril": {"creat_threshold": 1.4, "egfr_threshold": 45, "risk": "ACEi may worsen renal function"},
+                    "losartan": {"creat_threshold": 1.4, "egfr_threshold": 45, "risk": "ARB may worsen renal function"}
+                }
+                
+                for med in cleaned_meds:
+                    for nephro_med, thresholds in nephrotoxic_meds.items():
+                        if nephro_med in med:
+                            creat_flag = creatinine and creatinine > thresholds["creat_threshold"]
+                            egfr_flag = egfr and egfr < thresholds["egfr_threshold"]
+                            if creat_flag or egfr_flag:
+                                renal_warnings.append({
+                                    "medication": med.title(),
+                                    "creatinine": creatinine,
+                                    "egfr": egfr,
+                                    "severity": "MAJOR",
+                                    "message": f"Renal impairment detected (Creatinine: {creatinine}, eGFR: {egfr}). {nephro_med.title()}: {thresholds['risk']}"
+                                })
 
         # Calculate safety risk score
         critical_count = sum(1 for d in detected_interactions if d["severity"] == "CRITICAL")
@@ -106,11 +213,11 @@ class DrugInteractionAgent:
         moderate_count = sum(1 for d in detected_interactions if d["severity"] == "MODERATE")
 
         safety_status = "SAFE"
-        if critical_count > 0:
+        if critical_count > 0 or allergy_warnings:
             safety_status = "CRITICAL_INTERACTION_FLAGGED"
         elif major_count > 0:
             safety_status = "MAJOR_WARNING"
-        elif moderate_count > 0:
+        elif moderate_count > 0 or renal_warnings:
             safety_status = "CAUTION_ADVISED"
 
         return {
@@ -121,6 +228,8 @@ class DrugInteractionAgent:
             "safety_status": safety_status,
             "interactions_found_count": len(detected_interactions),
             "interactions": detected_interactions,
-            "summary": f"Identified {len(detected_interactions)} interaction(s) across {len(cleaned_meds)} evaluated medications.",
+            "allergy_warnings": allergy_warnings,
+            "renal_warnings": renal_warnings,
+            "summary": f"Identified {len(detected_interactions)} interaction(s), {len(allergy_warnings)} allergy warning(s), {len(renal_warnings)} renal safety warning(s) across {len(cleaned_meds)} evaluated medications.",
             "professional_warning": "Drug interaction screening support. Pharmacist or physician clinical confirmation required."
         }

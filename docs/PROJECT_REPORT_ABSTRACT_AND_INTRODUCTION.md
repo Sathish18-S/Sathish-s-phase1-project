@@ -31,8 +31,13 @@ The integration of multi-agent architectures in hospital workflows introduces di
 - Lab Reports (OCR)    - Drug Interaction     - Patient Health Portal
 - Chest Radiographs    - Treatment Support    - Audit & Review Queue
                        - Follow-Up Agent
+                       - Clinical Orchestrator
+                       - Explainability Agent
+                       - Medical Report Agent
+                       - Monitoring Agent
+                       - Clinical Guide Agent
 ```
-**Fig 1.1: Multi-Agent Clinical Orchestration Architecture**
+**Fig 1.1: Multi-Agent Clinical Orchestration Architecture (Phase 2 Enhanced)**
 
 ---
 
@@ -72,14 +77,16 @@ The primary objective of this project is to design, develop, and evaluate the **
 
 The specific objectives of the project are:
 
-1. **Develop a Multi-Agent Clinical Orchestration Architecture**: Design and implement a decentralized cooperative multi-agent system comprising five specialized autonomous agents (Symptom Analysis, Disease Prediction, Drug Interaction, Treatment Support, and Follow-Up Scheduler) coordinated by a central clinical orchestrator.
+1. **Develop a Multi-Agent Clinical Orchestration Architecture**: Design and implement a decentralized cooperative multi-agent system comprising ten specialized autonomous agents (Symptom Analysis, Disease Prediction, Drug Interaction, Treatment Support, Follow-Up Scheduler, Clinical Orchestrator, Explainability, Medical Report Parser, Ward Monitoring, and Clinical Guide) coordinated by a central clinical orchestrator.
 2. **Implement an Intelligent Symptom Analysis & Emergency Triage Engine**: Construct a Natural Language Processing (NLP) pipeline capable of parsing unstructured clinical symptom narratives, identifying critical emergency red flags (e.g., acute coronary syndrome, stroke indicators), and computing clinical urgency scores.
-3. **Train & Validate High-Precision Multi-Disease Machine Learning Models**: Train, cross-validate, and deploy supervised ensemble classification models across four major chronic pathologies—Diabetes, Cardiovascular Disease, Chronic Kidney Disease (CKD), and Liver Disease—using verified clinical benchmark datasets.
-4. **Integrate Medical Document OCR and Automated Biomarker Extraction**: Construct a computer vision preprocessing and OCR pipeline (incorporating deskewing, noise filtering, and adaptive binarization) to extract structured numerical laboratory parameters and medication names from physical prescription slips and lab summaries.
-5. **Implement an Autonomous Drug-Drug Interaction (DDI) Verification System**: Develop a pharmacological safety engine that cross-references newly proposed and active patient prescriptions against comprehensive contraindication matrices to prevent adverse drug events.
-6. **Incorporate Radiological Explainability via Grad-CAM Visualization**: Integrate medical image classification models for chest radiographs coupled with Gradient-weighted Class Activation Mapping (Grad-CAM) to provide transparent visual heatmaps of pulmonary pathologies.
-7. **Automate Structured Clinical Documentation (SOAP Notes)**: Design an automated clinical synthesis module that transforms multi-modal agent outputs into standard Subjective, Objective, Assessment, and Plan (SOAP) clinical briefs for direct physician review.
+3. **Train & Validate High-Precision Multi-Disease Machine Learning Models with Real Clinical Datasets**: Train, cross-validate, and deploy supervised ensemble classification models across four major chronic pathologies—Diabetes, Cardiovascular Disease, Chronic Kidney Disease (CKD), and Liver Disease—using verified clinical benchmark datasets (PIMA Diabetes, Cleveland Heart, UCI CKD, ILPD Liver) with stratified 5-fold cross-validation, class balancing, and calibration.
+4. **Integrate Medical Document OCR and Automated Biomarker Extraction with Production-Grade Preprocessing**: Construct a computer vision preprocessing and OCR pipeline (incorporating deskewing via minAreaRect, bilateral filtering, CLAHE contrast enhancement, adaptive thresholding, and scanned-PDF fallback via pypdfium2/pdf2image) to extract structured numerical laboratory parameters and medication names from physical prescription slips and lab summaries.
+5. **Implement an Autonomous Drug-Drug Interaction (DDI) Verification System with Patient Safety Checks**: Develop a pharmacological safety engine that cross-references newly proposed and active patient prescriptions against database-backed contraindication matrices, with integrated patient allergy cross-checking and renal function safety flagging (creatinine/eGFR thresholds for nephrotoxic medications).
+6. **Incorporate Radiological Explainability via Grad-CAM Visualization**: Integrate medical image classification models for chest radiographs (ResNet18 fine-tuned with layer4+fc unfreezing) coupled with Gradient-weighted Class Activation Mapping (Grad-CAM) to provide transparent visual heatmaps of pulmonary pathologies.
+7. **Automate Structured Clinical Documentation (SOAP Notes) with Physician Sign-Off**: Design an automated clinical synthesis module that transforms multi-modal agent outputs into standard Subjective, Objective, Assessment, and Plan (SOAP) clinical briefs with structured JSON storage, physician review workflow, and one-click commit to signed clinical notes with automated follow-up creation.
 8. **Ensure Human-in-the-Loop Governance and Role-Based Hospital Workflows**: Build an intuitive, secure web platform providing dedicated role-based portals for Doctors, Patients, and Administrators, ensuring all AI recommendations remain advisory and subject to verified physician approval.
+9. **Implement Persistent Ward Telemetry and Clinical Decision Guides**: Deploy database-backed real-time multi-patient NEWS2 monitoring with deterioration prediction, syndrome-specific bedside checklists (Septic Shock, Cardiogenic Pulmonary Edema, Acute Respiratory Failure), doctor roster management, and hospital resource tracking (ICU beds, ventilators, infusion pumps).
+10. **Enable Follow-Up & Adherence Tracking**: Provide automated outpatient follow-up scheduling with priority tiers, doctor assignment, completion tracking, and patient-facing adherence panels in the health portal.
 
 ---
 
@@ -88,10 +95,13 @@ The specific objectives of the project are:
 The outcomes of this project are envisioned to be both technically robust and clinically transformative, reflecting the practical fusion of multi-agent artificial intelligence to elevate diagnostic accuracy, operational speed, and patient safety in modern healthcare ecosystems. Functionally, the system is expected to deliver a fully integrated clinical orchestration platform that seamlessly ingests multi-modal clinical data—physical report scans, raw symptom descriptions, tabular laboratory biomarkers, and radiograph images—and generates coherent, synchronized diagnostic intelligence briefs. Unlike conventional single-purpose medical tools, the resulting outputs will be contextually cross-referenced against pharmacological safety databases and structured into standardized SOAP notes, ensuring that critical diagnostic insights are immediately available to clinicians at the point of care.
 
 From a performance standpoint:
-- The **Medical Document OCR module** is anticipated to achieve high transcription fidelity on structured laboratory reports and prescriptions, successfully parsing complex numerical biomarkers into machine-readable feature vectors.
-- The **Multi-Disease Prediction Engine** delivers verified classification metrics (precision, recall, ROC-AUC, and F1-score) across the four targeted chronic disease models (Diabetes, Heart, CKD, Liver), minimizing false-negative diagnostic oversights.
-- The **Drug-Drug Interaction Agent** operates with deterministic precision, flagging severe pharmacological contraindications before prescriptions are finalized.
+- The **Medical Document OCR module** achieves high transcription fidelity on structured laboratory reports and prescriptions, successfully parsing complex numerical biomarkers into machine-readable feature vectors with OpenCV preprocessing for scanned documents.
+- The **Multi-Disease Prediction Engine** delivers verified classification metrics (precision, recall, ROC-AUC, and F1-score) across the four targeted chronic disease models (Diabetes, Heart, CKD, Liver), with stratified 5-fold CV and calibrated probabilities minimizing false-negative diagnostic oversights.
+- The **Explainability Agent** generates signed per-feature SHAP attributions for tree-based models, ranked by absolute SHAP value, providing clinician-readable explanations for every prediction.
+- The **Drug-Drug Interaction Agent** operates with deterministic precision, flagging severe pharmacological contraindications before prescriptions are finalized, with integrated patient allergy and renal safety checks.
 - The **Grad-CAM explainability module** generates clinically meaningful activation heatmaps, providing visual transparency that aligns computational predictions with anatomical regions of interest.
+- The **Clinical Orchestrator** produces structured SOAP drafts with physician sign-off workflow, committing approved notes to the EHR with automated follow-up scheduling.
+- The **Ward Monitoring Service** provides real-time NEWS2-scored telemetry with deterioration risk prediction and syndrome-specific clinical pathways.
 
 The broader impact extends across healthcare delivery and patient management. In hospital outpatient clinics and emergency triage wards, physicians—regardless of patient volume or time pressure—will gain access to comprehensive, pre-orchestrated diagnostic summaries that significantly reduce diagnostic fatigue and prevent adverse drug interactions. The platform directly benefits patients through an accessible self-service health portal, enabling individuals to track longitudinal biomarker trends, understand diagnostic report extractions, and maintain adherence to scheduled follow-up consultations.
 

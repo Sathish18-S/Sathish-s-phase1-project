@@ -160,6 +160,7 @@ class DoctorReviewSignOffRequest(BaseModel):
     status: ReviewStatus # APPROVED, REJECTED, MODIFIED
     doctor_decision_notes: str
     modified_plan: Optional[str] = None
+    commit_to_soap: bool = False  # New field: create signed ClinicalNote and FollowUp
 
 class ClinicalOrchestrationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -176,6 +177,7 @@ class ClinicalOrchestrationResponse(BaseModel):
     drug_interactions_flagged: Optional[List[Dict[str, Any]]]
     evidence_based_treatment_options: Optional[List[Dict[str, Any]]]
     follow_up_recommendations: Optional[List[Dict[str, Any]]]
+    soap_draft: Optional[Dict[str, str]] = None  # New field
     doctor_review_status: ReviewStatus
     doctor_decision_notes: Optional[str]
     reviewed_at: Optional[datetime]

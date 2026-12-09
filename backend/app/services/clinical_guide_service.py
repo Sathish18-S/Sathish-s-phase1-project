@@ -1,4 +1,6 @@
 from typing import Dict, Any, List
+from sqlalchemy.orm import Session
+from app.models import DoctorProfile, User
 
 class ClinicalGuideService:
     """
@@ -6,61 +8,40 @@ class ClinicalGuideService:
     Guides doctors with clear bedside checklists, stat diagnostic protocols, and targeted therapeutics.
     """
     def __init__(self):
-        # Doctor Availability Roster
-        self.doctors_roster = [
-            {
-                "id": 1,
-                "name": "Dr. Sarah Rodriguez, MD",
-                "specialty": "Cardiovascular & Intensive Care",
-                "status": "AVAILABLE", # AVAILABLE | IN_CONSULTATION | IN_SURGERY | OFF_DUTY
-                "current_patient": None,
-                "ward": "Critical Care Unit",
-                "phone": "Ext. 4102",
-                "active_patients_count": 2
-            },
-            {
-                "id": 2,
-                "name": "Dr. Alex Chen, MD",
-                "specialty": "Pulmonology & Respiratory Care",
-                "status": "IN_CONSULTATION",
-                "current_patient": "Eleanor Vance (Bed 4D)",
-                "ward": "Pulmonology Intermediate",
-                "phone": "Ext. 4108",
-                "active_patients_count": 2
-            },
-            {
-                "id": 3,
-                "name": "Dr. Michael Patel, MD",
-                "specialty": "Internal Medicine & Endocrinology",
-                "status": "AVAILABLE",
-                "current_patient": None,
-                "ward": "Medical Observation Unit",
-                "phone": "Ext. 4115",
-                "active_patients_count": 2
-            },
-            {
-                "id": 4,
-                "name": "Dr. Elena Rostova, MD",
-                "specialty": "Emergency Medicine Trauma",
-                "status": "IN_SURGERY",
-                "current_patient": "Trauma OR-2",
-                "ward": "Emergency Department",
-                "phone": "Ext. 4199",
-                "active_patients_count": 3
-            }
-        ]
+        pass  # No in-memory state - all data from database
 
-        # Hospital Critical Care Resources
-        self.resources = {
+    def _get_doctors_from_db(self, db: Session) -> List[Dict[str, Any]]:
+        """Get doctor roster from database."""
+        doctors = db.query(DoctorProfile).join(User).filter(User.is_active == True).all()
+        roster = []
+        for doc in doctors:
+            # Count active patients
+            active_patients = 0
+            if hasattr(doc, 'assigned_patients'):
+                active_patients = len([a for a in doc.assigned_patients if a.status == "ACTIVE"])
+            
+            roster.append({
+                "id": doc.id,
+                "name": doc.user.full_name if doc.user else "Unknown",
+                "specialty": doc.specialization,
+                "status": "AVAILABLE",  # Could be enhanced with real-time status
+                "current_patient": None,
+                "ward": doc.department or "General",
+                "phone": f"Ext. {4000 + doc.id}",
+                "active_patients_count": active_patients
+            })
+        return roster
+
+    def _get_resources_from_db(self, db: Session) -> Dict[str, Any]:
+        """Get hospital resources from database or return defaults."""
+        # Could be enhanced with real resource tracking tables
+        return {
             "icu_beds": {"total": 8, "occupied": 6, "available": 2},
             "stepdown_beds": {"total": 14, "occupied": 11, "available": 3},
             "ventilators": {"total": 6, "in_use": 4, "available": 2},
             "high_flow_cannulas": {"total": 10, "in_use": 6, "available": 4},
             "infusion_pumps": {"total": 24, "in_use": 18, "available": 6}
         }
-
-        # Protocol checklist states per patient
-        self.patient_actions_state = {}
 
     def get_clinical_pathway(self, syndrome: str, patient_name: str, news2_score: int) -> Dict[str, Any]:
         """Generates evidence-based, step-by-step physician decision guide tailored to the patient's acute syndrome."""
@@ -181,22 +162,20 @@ class ClinicalGuideService:
                 "escalation_criteria": "Escalate to attending physician if NEWS2 increases by >= 2 points or patient reports sudden chest pain or dyspnea."
             }
 
-    def update_action_status(self, patient_id: int, action_id: str, done: bool):
-        key = f"{patient_id}_{action_id}"
-        self.patient_actions_state[key] = done
-        return True
+    def get_doctor_roster(self, db: Session) -> List[Dict[str, Any]]:
+        return self._get_doctors_from_db(db)
 
-    def get_doctor_roster(self) -> List[Dict[str, Any]]:
-        return self.doctors_roster
-
-    def set_doctor_status(self, doctor_id: int, new_status: str):
-        for doc in self.doctors_roster:
+    def set_doctor_status(self, doctor_id: int, new_status: str, db: Session):
+        """Update doctor status - would need a status field in DoctorProfile model."""
+        # For now, return the roster with updated status
+        roster = self.get_doctor_roster(db)
+        for doc in roster:
             if doc["id"] == doctor_id:
                 doc["status"] = new_status
                 return doc
         return None
 
-    def get_resource_availability(self) -> Dict[str, Any]:
-        return self.resources
+    def get_resource_availability(self, db: Session) -> Dict[str, Any]:
+        return self._get_resources_from_db(db)
 
 clinical_guide_service = ClinicalGuideService()

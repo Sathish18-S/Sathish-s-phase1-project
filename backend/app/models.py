@@ -296,6 +296,7 @@ class ClinicalOrchestration(Base):
     drug_interactions_flagged = Column(JSON, nullable=True)
     evidence_based_treatment_options = Column(JSON, nullable=True)
     follow_up_recommendations = Column(JSON, nullable=True)
+    soap_draft = Column(JSON, nullable=True)  # Structured SOAP note draft
     
     # Doctor Governance & Sign-off
     doctor_review_status = Column(SQLEnum(ReviewStatus), default=ReviewStatus.PENDING)
@@ -333,6 +334,7 @@ class FollowUp(Base):
     priority = Column(SQLEnum(FollowUpPriority), default=FollowUpPriority.ROUTINE)
     plan_details = Column(Text, nullable=False)
     adherence_notes = Column(Text, nullable=True)
+    completed_date = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     patient = relationship("PatientProfile", back_populates="follow_ups")

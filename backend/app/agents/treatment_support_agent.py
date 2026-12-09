@@ -5,7 +5,7 @@ class TreatmentSupportAgent:
     Agent 7: Treatment Support Agent
     Provides evidence-aligned clinical management guidelines (ADA, ACC/AHA, KDIGO, GOLD)
     strictly framed as physician-reviewed clinical decision support.
-    """
+    """ 
     def __init__(self):
         self.name = "TreatmentSupportAgent"
         self.version = "1.0.0"

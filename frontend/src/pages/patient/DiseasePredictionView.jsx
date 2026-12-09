@@ -1,14 +1,57 @@
-import React, { useState } from 'react';
-import { Activity, ShieldCheck, ArrowRight, BarChart2, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Activity, ShieldCheck, ArrowRight, BarChart2, AlertCircle, CheckCircle2, Loader2, History, User } from 'lucide-react';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import DisclaimerBadge from '../../components/DisclaimerBadge';
 
 export default function DiseasePredictionView() {
   const { user } = useAuth();
+  const isClinician = user?.role === 'DOCTOR' || user?.role === 'ADMIN';
   const [diseaseType, setDiseaseType] = useState('diabetes');
   const [loading, setLoading] = useState(false);
   const [predictionResult, setPredictionResult] = useState(null);
+  const [patients, setPatients] = useState([]);
+  const [selectedPatientId, setSelectedPatientId] = useState(user?.patient_profile_id || '');
+  const [history, setHistory] = useState([]);
+
+  useEffect(() => {
+    if (!isClinician && user?.patient_profile_id) {
+      setSelectedPatientId(user.patient_profile_id);
+    }
+  }, [user, isClinician]);
+
+  useEffect(() => {
+    const init = async () => {
+      if (isClinician) {
+        try {
+          const res = await api.get('/doctors/patients');
+          setPatients(res.data || []);
+          if (res.data?.length > 0 && !selectedPatientId) {
+            setSelectedPatientId(res.data[0].patient_id);
+          }
+        } catch (err) {
+          console.error("Failed to fetch patients:", err);
+        }
+      }
+    };
+    init();
+  }, [isClinician]);
+
+  const fetchHistory = async (pid) => {
+    try {
+      const params = pid ? { patient_id: pid, limit: 6 } : { limit: 6 };
+      const res = await api.get('/ai/predictions/history', { params });
+      setHistory(res.data || []);
+    } catch (err) {
+      console.error("Failed to fetch prediction history:", err);
+    }
+  };
+
+  useEffect(() => {
+    if (selectedPatientId || !isClinician) {
+      fetchHistory(selectedPatientId);
+    }
+  }, [selectedPatientId, isClinician]);
 
   // Form feature states
   const [diabetesFeatures, setDiabetesFeatures] = useState({
@@ -42,13 +85,19 @@ export default function DiseasePredictionView() {
     else features = liverFeatures;
 
     try {
-      const patientId = user?.patient_profile_id || 1;
+      const patientId = isClinician ? parseInt(selectedPatientId) : user?.patient_profile_id;
+      if (!patientId) {
+        alert("Please select a patient profile first.");
+        setLoading(false);
+        return;
+      }
       const res = await api.post('/ai/predict', {
         patient_id: patientId,
         disease_type: diseaseType,
         features: features
       });
       setPredictionResult(res.data);
+      fetchHistory(patientId);
     } catch (err) {
       console.error("Prediction error:", err);
       alert(err.response?.data?.detail || "Prediction request failed.");
@@ -72,6 +121,26 @@ export default function DiseasePredictionView() {
       </div>
 
       <DisclaimerBadge variant="compact" />
+
+      {isClinician && (
+        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <User className="w-4 h-4 text-blue-600" />
+            <span>Target Patient Record:</span>
+          </div>
+          <select
+            value={selectedPatientId}
+            onChange={(e) => setSelectedPatientId(e.target.value)}
+            className="text-xs font-semibold px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500 min-w-[260px]"
+          >
+            {patients.map((p) => (
+              <option key={p.patient_id} value={p.patient_id}>
+                {p.full_name} (ID #{p.patient_id} • {p.current_risk_tier})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Disease Model Selector Tabs */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-1.5 rounded-xl bg-white border border-slate-200 shadow-xs">
@@ -104,7 +173,7 @@ export default function DiseasePredictionView() {
           Input Physiological Biomarkers ({diseaseType.toUpperCase()})
         </h3>
 
-        {/* Diabetes Inputs */}
+        {/* Diabetes Inputs (7 features) */}
         {diseaseType === 'diabetes' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
             <div>
@@ -126,6 +195,24 @@ export default function DiseasePredictionView() {
               />
             </div>
             <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Skin Thickness (mm)</label>
+              <input
+                type="number"
+                value={diabetesFeatures.skin_thickness}
+                onChange={(e) => setDiabetesFeatures({ ...diabetesFeatures, skin_thickness: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Insulin (μU/mL)</label>
+              <input
+                type="number"
+                value={diabetesFeatures.insulin}
+                onChange={(e) => setDiabetesFeatures({ ...diabetesFeatures, insulin: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Body Mass Index (BMI)</label>
               <input
                 type="number"
@@ -136,11 +223,12 @@ export default function DiseasePredictionView() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Insulin (μU/mL)</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Diabetes Pedigree Function</label>
               <input
                 type="number"
-                value={diabetesFeatures.insulin}
-                onChange={(e) => setDiabetesFeatures({ ...diabetesFeatures, insulin: parseFloat(e.target.value) || 0 })}
+                step="0.01"
+                value={diabetesFeatures.dpf}
+                onChange={(e) => setDiabetesFeatures({ ...diabetesFeatures, dpf: parseFloat(e.target.value) || 0 })}
                 className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -156,7 +244,7 @@ export default function DiseasePredictionView() {
           </div>
         )}
 
-        {/* Heart Inputs */}
+        {/* Heart Inputs (11 features) */}
         {diseaseType === 'heart' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
             <div>
@@ -167,6 +255,30 @@ export default function DiseasePredictionView() {
                 onChange={(e) => setHeartFeatures({ ...heartFeatures, age: parseFloat(e.target.value) || 0 })}
                 className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Biological Sex</label>
+              <select
+                value={heartFeatures.sex}
+                onChange={(e) => setHeartFeatures({ ...heartFeatures, sex: parseInt(e.target.value) })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              >
+                <option value={1}>Male (1)</option>
+                <option value={0}>Female (0)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Chest Pain Type (0-3)</label>
+              <select
+                value={heartFeatures.chest_pain_type}
+                onChange={(e) => setHeartFeatures({ ...heartFeatures, chest_pain_type: parseInt(e.target.value) })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              >
+                <option value={0}>0: Typical Angina</option>
+                <option value={1}>1: Atypical Angina</option>
+                <option value={2}>2: Non-Anginal Pain</option>
+                <option value={3}>3: Asymptomatic</option>
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Resting BP (mmHg)</label>
@@ -187,6 +299,29 @@ export default function DiseasePredictionView() {
               />
             </div>
             <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Fasting BS &gt; 120 mg/dL</label>
+              <select
+                value={heartFeatures.fasting_bs}
+                onChange={(e) => setHeartFeatures({ ...heartFeatures, fasting_bs: parseInt(e.target.value) })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              >
+                <option value={0}>No (0)</option>
+                <option value={1}>Yes (1)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Resting ECG (0-2)</label>
+              <select
+                value={heartFeatures.resting_ecg}
+                onChange={(e) => setHeartFeatures({ ...heartFeatures, resting_ecg: parseInt(e.target.value) })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              >
+                <option value={0}>0: Normal</option>
+                <option value={1}>1: ST-T Wave Abnormality</option>
+                <option value={2}>2: LV Hypertrophy</option>
+              </select>
+            </div>
+            <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Max Heart Rate (bpm)</label>
               <input
                 type="number"
@@ -195,18 +330,110 @@ export default function DiseasePredictionView() {
                 className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Exercise Induced Angina</label>
+              <select
+                value={heartFeatures.exercise_angina}
+                onChange={(e) => setHeartFeatures({ ...heartFeatures, exercise_angina: parseInt(e.target.value) })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              >
+                <option value={0}>No (0)</option>
+                <option value={1}>Yes (1)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">ST Depression (Oldpeak)</label>
+              <input
+                type="number"
+                step="0.1"
+                value={heartFeatures.oldpeak}
+                onChange={(e) => setHeartFeatures({ ...heartFeatures, oldpeak: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">ST Slope (0-2)</label>
+              <select
+                value={heartFeatures.st_slope}
+                onChange={(e) => setHeartFeatures({ ...heartFeatures, st_slope: parseInt(e.target.value) })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              >
+                <option value={0}>0: Upsloping</option>
+                <option value={1}>1: Flat</option>
+                <option value={2}>2: Downsloping</option>
+              </select>
+            </div>
           </div>
         )}
 
-        {/* CKD Inputs */}
+        {/* CKD Inputs (11 features) */}
         {diseaseType === 'ckd' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Age (Years)</label>
+              <input
+                type="number"
+                value={ckdFeatures.age}
+                onChange={(e) => setCkdFeatures({ ...ckdFeatures, age: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Blood Pressure (mmHg)</label>
               <input
                 type="number"
                 value={ckdFeatures.blood_pressure}
                 onChange={(e) => setCkdFeatures({ ...ckdFeatures, blood_pressure: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Specific Gravity</label>
+              <input
+                type="number"
+                step="0.005"
+                value={ckdFeatures.specific_gravity}
+                onChange={(e) => setCkdFeatures({ ...ckdFeatures, specific_gravity: parseFloat(e.target.value) || 1.015 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Urine Albumin (0-5)</label>
+              <input
+                type="number"
+                min="0"
+                max="5"
+                value={ckdFeatures.albumin}
+                onChange={(e) => setCkdFeatures({ ...ckdFeatures, albumin: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Urine Sugar (0-5)</label>
+              <input
+                type="number"
+                min="0"
+                max="5"
+                value={ckdFeatures.sugar}
+                onChange={(e) => setCkdFeatures({ ...ckdFeatures, sugar: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Random Glucose (mg/dL)</label>
+              <input
+                type="number"
+                value={ckdFeatures.blood_glucose_random}
+                onChange={(e) => setCkdFeatures({ ...ckdFeatures, blood_glucose_random: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Blood Urea (mg/dL)</label>
+              <input
+                type="number"
+                value={ckdFeatures.blood_urea}
+                onChange={(e) => setCkdFeatures({ ...ckdFeatures, blood_urea: parseFloat(e.target.value) || 0 })}
                 className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -221,11 +448,21 @@ export default function DiseasePredictionView() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Blood Urea (mg/dL)</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Serum Sodium (mEq/L)</label>
               <input
                 type="number"
-                value={ckdFeatures.blood_urea}
-                onChange={(e) => setCkdFeatures({ ...ckdFeatures, blood_urea: parseFloat(e.target.value) || 0 })}
+                value={ckdFeatures.sodium}
+                onChange={(e) => setCkdFeatures({ ...ckdFeatures, sodium: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Serum Potassium (mEq/L)</label>
+              <input
+                type="number"
+                step="0.1"
+                value={ckdFeatures.potassium}
+                onChange={(e) => setCkdFeatures({ ...ckdFeatures, potassium: parseFloat(e.target.value) || 0 })}
                 className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -242,9 +479,29 @@ export default function DiseasePredictionView() {
           </div>
         )}
 
-        {/* Liver Inputs */}
+        {/* Liver Inputs (10 features) */}
         {diseaseType === 'liver' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Age (Years)</label>
+              <input
+                type="number"
+                value={liverFeatures.age}
+                onChange={(e) => setLiverFeatures({ ...liverFeatures, age: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Gender</label>
+              <select
+                value={liverFeatures.gender}
+                onChange={(e) => setLiverFeatures({ ...liverFeatures, gender: parseInt(e.target.value) })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              >
+                <option value={1}>Male (1)</option>
+                <option value={0}>Female (0)</option>
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Total Bilirubin (mg/dL)</label>
               <input
@@ -256,7 +513,17 @@ export default function DiseasePredictionView() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Alkaline Phosphatase</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Direct Bilirubin (mg/dL)</label>
+              <input
+                type="number"
+                step="0.1"
+                value={liverFeatures.direct_bilirubin}
+                onChange={(e) => setLiverFeatures({ ...liverFeatures, direct_bilirubin: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Alkaline Phosphatase (U/L)</label>
               <input
                 type="number"
                 value={liverFeatures.alkaline_phosphotase}
@@ -265,11 +532,30 @@ export default function DiseasePredictionView() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">ALT (SGPT)</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">ALT / SGPT (U/L)</label>
               <input
                 type="number"
                 value={liverFeatures.alamine_aminotransferase}
                 onChange={(e) => setLiverFeatures({ ...liverFeatures, alamine_aminotransferase: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">AST / SGOT (U/L)</label>
+              <input
+                type="number"
+                value={liverFeatures.aspartate_aminotransferase}
+                onChange={(e) => setLiverFeatures({ ...liverFeatures, aspartate_aminotransferase: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Total Proteins (g/dL)</label>
+              <input
+                type="number"
+                step="0.1"
+                value={liverFeatures.total_proteins}
+                onChange={(e) => setLiverFeatures({ ...liverFeatures, total_proteins: parseFloat(e.target.value) || 0 })}
                 className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -280,6 +566,16 @@ export default function DiseasePredictionView() {
                 step="0.1"
                 value={liverFeatures.albumin}
                 onChange={(e) => setLiverFeatures({ ...liverFeatures, albumin: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Albumin / Globulin Ratio</label>
+              <input
+                type="number"
+                step="0.01"
+                value={liverFeatures.albumin_and_globulin_ratio}
+                onChange={(e) => setLiverFeatures({ ...liverFeatures, albumin_and_globulin_ratio: parseFloat(e.target.value) || 0 })}
                 className="w-full text-xs px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -354,6 +650,29 @@ export default function DiseasePredictionView() {
           </div>
 
           <DisclaimerBadge />
+        </div>
+      )}
+
+      {/* Historical Predictions */}
+      {history.length > 0 && (
+        <div className="bg-white rounded-xl p-6 border border-slate-200 shadow-xs space-y-3">
+          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+            <History className="w-4 h-4 text-blue-600" />
+            Recent Risk Assessment History
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {history.map((h) => (
+              <div key={h.id} className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs flex items-center justify-between gap-3">
+                <div>
+                  <span className="font-bold text-slate-900 block">{h.model_name}</span>
+                  <span className="text-[11px] text-slate-500 font-medium">{h.prediction_label} • {h.created_at}</span>
+                </div>
+                <span className="font-mono font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded border border-blue-200 shrink-0">
+                  {(h.probability * 100).toFixed(1)}%
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

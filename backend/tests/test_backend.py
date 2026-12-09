@@ -209,7 +209,8 @@ def test_patient_monitoring_and_decision_guide():
     res_ward = client.get("/api/v1/monitoring/ward", headers=headers)
     assert res_ward.status_code == 200
     ward_beds = res_ward.json()
-    assert len(ward_beds) >= 6
+    # Database-backed: expect at least the seed patients (3)
+    assert len(ward_beds) >= 3
     first_bed = ward_beds[0]
     assert "news2" in first_bed
     assert "acuity_tier" in first_bed
@@ -239,7 +240,8 @@ def test_patient_monitoring_and_decision_guide():
     res_roster = client.get("/api/v1/monitoring/doctors/availability", headers=headers)
     assert res_roster.status_code == 200
     roster = res_roster.json()
-    assert len(roster) >= 3
+    # Database-backed: expect at least the seed doctors (2)
+    assert len(roster) >= 2
 
     # 5. Test hospital resources
     res_res = client.get("/api/v1/monitoring/resources", headers=headers)
@@ -247,3 +249,64 @@ def test_patient_monitoring_and_decision_guide():
     resources = res_res.json()
     assert "icu_beds" in resources
     assert "ventilators" in resources
+
+def test_auth_me_and_patient_isolation():
+    res_pat = client.post("/api/v1/auth/login", json={
+        "email": "patient@cois.health",
+        "password": "Patient123!"
+    })
+    assert res_pat.status_code == 200
+    pat_token = res_pat.json()["access_token"]
+    headers = {"Authorization": f"Bearer {pat_token}"}
+
+    # /auth/me must expose top-level patient_profile_id
+    me = client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["patient_profile_id"] == 1
+
+    # Patient 1 cannot fetch Patient 2's latest orchestration
+    forbidden_orch = client.get("/api/v1/orchestration/patient/2/latest", headers=headers)
+    assert forbidden_orch.status_code == 403
+
+def test_appointments_doctors_and_ai_history_and_models():
+    res_pat = client.post("/api/v1/auth/login", json={
+        "email": "patient@cois.health",
+        "password": "Patient123!"
+    })
+    pat_headers = {"Authorization": f"Bearer {res_pat.json()['access_token']}"}
+
+    # Doctors list for appointment booking
+    docs = client.get("/api/v1/appointments/doctors", headers=pat_headers)
+    assert docs.status_code == 200
+    assert len(docs.json()) >= 2
+
+    # Run prediction & verify history
+    pred = client.post("/api/v1/ai/predict", headers=pat_headers, json={
+        "patient_id": 1,
+        "disease_type": "diabetes",
+        "features": {
+            "glucose": 155, "blood_pressure": 82, "skin_thickness": 28,
+            "insulin": 130, "bmi": 31.2, "dpf": 0.62, "age": 49
+        }
+    })
+    assert pred.status_code == 200
+    assert "explainability" in pred.json()
+
+    hist = client.get("/api/v1/ai/predictions/history", headers=pat_headers)
+    assert hist.status_code == 200
+    assert len(hist.json()) >= 1
+
+    xray_hist = client.get("/api/v1/ai/xray/history", headers=pat_headers)
+    assert xray_hist.status_code == 200
+    assert isinstance(xray_hist.json(), list)
+
+    # Admin models endpoint includes 5 models with Pneumonia metrics
+    res_adm = client.post("/api/v1/auth/login", json={
+        "email": "admin@cois.health",
+        "password": "Admin123!"
+    })
+    adm_headers = {"Authorization": f"Bearer {res_adm.json()['access_token']}"}
+    models_res = client.get("/api/v1/admin/models", headers=adm_headers)
+    assert models_res.status_code == 200
+    assert len(models_res.json()) == 5
+    assert any("Pneumonia" in m["model_name"] for m in models_res.json())

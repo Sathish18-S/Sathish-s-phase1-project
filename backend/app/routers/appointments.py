@@ -12,6 +12,24 @@ from app.services.notification_service import send_notification
 
 router = APIRouter(prefix="/appointments", tags=["Appointments"])
 
+@router.get("/doctors")
+def list_available_doctors(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Lists active physicians available for appointment scheduling."""
+    doctors = db.query(DoctorProfile).join(User).filter(User.is_active == True).all()
+    return [
+        {
+            "id": d.id,
+            "full_name": d.user.full_name,
+            "specialization": d.specialization,
+            "department": d.department,
+            "hospital_affiliation": d.hospital_affiliation
+        }
+        for d in doctors
+    ]
+
 @router.post("/", response_model=AppointmentResponse)
 def create_appointment(
     appt_in: AppointmentCreate,
@@ -19,8 +37,22 @@ def create_appointment(
     db: Session = Depends(get_db)
 ):
     """Schedules a new clinical consultation appointment."""
+    target_pid = appt_in.patient_id
+    if current_user.role == UserRole.PATIENT:
+        if not current_user.patient_profile:
+            raise HTTPException(status_code=400, detail="Patient profile not initialized.")
+        target_pid = current_user.patient_profile.id
+
+    patient = db.query(PatientProfile).filter(PatientProfile.id == target_pid).first()
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient profile not found.")
+
+    doctor = db.query(DoctorProfile).filter(DoctorProfile.id == appt_in.doctor_id).first()
+    if not doctor:
+        raise HTTPException(status_code=404, detail="Doctor profile not found.")
+
     appt = Appointment(
-        patient_id=appt_in.patient_id,
+        patient_id=target_pid,
         doctor_id=appt_in.doctor_id,
         appointment_date=appt_in.appointment_date,
         reason=appt_in.reason,
@@ -47,7 +79,7 @@ def create_appointment(
         send_notification(
             db, user_id=pat_user.id,
             title="Appointment Confirmed",
-            message=f"Your consultation with Dr. {doc_user.full_name if doc_user else ''} is confirmed for {appt.appointment_date.strftime('%Y-%m-%d %H:%M')}.",
+            message=f"Your consultation with {doc_user.full_name if doc_user else ''} is confirmed for {appt.appointment_date.strftime('%Y-%m-%d %H:%M')}.",
             category="APPOINTMENT"
         )
 
@@ -55,6 +87,11 @@ def create_appointment(
         db, action="CREATE_APPOINTMENT", resource_type="Appointment",
         resource_id=str(appt.id), user=current_user
     )
+
+    if pat_user:
+        appt.patient_name = pat_user.full_name
+    if doc_user:
+        appt.doctor_name = doc_user.full_name
 
     return appt
 
@@ -90,6 +127,10 @@ def update_appointment_status(
     appt = db.query(Appointment).filter(Appointment.id == appointment_id).first()
     if not appt:
         raise HTTPException(status_code=404, detail="Appointment not found.")
+
+    if current_user.role == UserRole.PATIENT:
+        if not current_user.patient_profile or appt.patient_id != current_user.patient_profile.id:
+            raise HTTPException(status_code=403, detail="Not authorized to modify this appointment.")
 
     appt.status = status_update.status
     db.commit()

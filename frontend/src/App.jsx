@@ -7,7 +7,6 @@ import Sidebar from './components/Sidebar';
 
 // Public Pages
 import LandingPage from './pages/public/LandingPage';
-import ResearchPage from './pages/public/ResearchPage';
 import LoginPage from './pages/public/LoginPage';
 import RegisterPage from './pages/public/RegisterPage';
 
@@ -93,7 +92,6 @@ export default function App() {
               {/* Public */}
               <Route path="/" element={<LandingPage />} />
               <Route path="/about" element={<LandingPage />} />
-              <Route path="/research" element={<ResearchPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
 
@@ -182,7 +180,7 @@ export default function App() {
               } />
               <Route path="/doctor/dashboard" element={
                 <ProtectedRoute allowedRoles={['DOCTOR', 'ADMIN']}>
-                  <LivePatientMonitor />
+                  <DoctorDashboard />
                 </ProtectedRoute>
               } />
               <Route path="/doctor/patients" element={

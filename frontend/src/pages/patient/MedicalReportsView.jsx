@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { FileText, Calendar, AlertTriangle, CheckCircle2, ChevronRight, Eye, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { FileText, Calendar, AlertTriangle, CheckCircle2, ChevronRight, Eye, RefreshCw, UploadCloud } from 'lucide-react';
 import api from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 import DisclaimerBadge from '../../components/DisclaimerBadge';
 
 export default function MedicalReportsView() {
+  const { user } = useAuth();
+  const isClinician = user?.role === 'DOCTOR' || user?.role === 'ADMIN';
   const [reports, setReports] = useState([]);
   const [selectedReport, setSelectedReport] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -49,13 +53,24 @@ export default function MedicalReportsView() {
           </p>
         </div>
 
-        <button
-          onClick={fetchReports}
-          className="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1.5 transition self-start sm:self-auto"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {!isClinician && (
+            <Link
+              to="/patient/upload"
+              className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shadow-xs flex items-center gap-1.5 transition"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              Upload Report
+            </Link>
+          )}
+          <button
+            onClick={fetchReports}
+            className="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1.5 transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       <DisclaimerBadge variant="compact" />
@@ -80,6 +95,9 @@ export default function MedicalReportsView() {
                 <div className="flex items-start justify-between">
                   <div className="space-y-1">
                     <span className="text-xs font-bold text-slate-900 block">{r.title}</span>
+                    {isClinician && r.patient_name && (
+                      <span className="text-[11px] font-semibold text-blue-700 block">{r.patient_name}</span>
+                    )}
                     <span className="text-[11px] text-slate-500 font-medium block">{r.report_type} • {r.file_type.toUpperCase()}</span>
                     <span className="text-[10px] text-slate-400 flex items-center gap-1 font-mono">
                       <Calendar className="w-3 h-3 text-slate-400" /> {r.upload_date}

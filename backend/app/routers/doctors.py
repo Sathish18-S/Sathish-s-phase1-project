@@ -255,3 +255,96 @@ def create_follow_up(
     db.refresh(fu)
 
     return {"message": "Follow-up schedule created.", "follow_up_id": fu.id}
+
+@router.get("/follow-ups")
+def get_follow_ups(
+    patient_id: Optional[int] = None,
+    status: Optional[str] = None,
+    current_user: User = Depends(require_role([UserRole.DOCTOR, UserRole.ADMIN])),
+    db: Session = Depends(get_db)
+):
+    """Retrieves follow-up appointments with optional filtering."""
+    doc_id = current_user.doctor_profile.id if current_user.doctor_profile else None
+    
+    q = db.query(FollowUp)
+    
+    # If doctor, only show their follow-ups; admins see all
+    if current_user.role == UserRole.DOCTOR and doc_id:
+        q = q.filter(FollowUp.doctor_id == doc_id)
+    
+    if patient_id:
+        q = q.filter(FollowUp.patient_id == patient_id)
+    
+    if status:
+        q = q.filter(FollowUp.status == status.upper())
+    
+    follow_ups = q.order_by(FollowUp.target_date.asc()).all()
+    
+    return [
+        {
+            "id": fu.id,
+            "patient_id": fu.patient_id,
+            "patient_name": fu.patient.user.full_name,
+            "doctor_id": fu.doctor_id,
+            "doctor_name": fu.doctor.user.full_name if fu.doctor else "Unassigned",
+            "target_date": fu.target_date.strftime("%Y-%m-%d"),
+            "priority": fu.priority.value if fu.priority else "ROUTINE",
+            "plan_details": fu.plan_details,
+            "status": fu.status,
+            "completed_date": fu.completed_date.strftime("%Y-%m-%d") if fu.completed_date else None,
+            "created_at": fu.created_at.strftime("%Y-%m-%d %H:%M")
+        } for fu in follow_ups
+    ]
+
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime
+
+class FollowUpUpdate(BaseModel):
+    status: Optional[str] = None
+    plan_details: Optional[str] = None
+    completed_date: Optional[str] = None
+
+@router.put("/follow-ups/{follow_up_id}")
+def update_follow_up(
+    follow_up_id: int,
+    update_data: FollowUpUpdate,
+    current_user: User = Depends(require_role([UserRole.DOCTOR, UserRole.ADMIN])),
+    db: Session = Depends(get_db)
+):
+    """Updates a follow-up appointment (status, plan details, completion)."""
+    fu = db.query(FollowUp).filter(FollowUp.id == follow_up_id).first()
+    if not fu:
+        raise HTTPException(status_code=404, detail="Follow-up not found.")
+    
+    doc_id = current_user.doctor_profile.id if current_user.doctor_profile else None
+    if current_user.role == UserRole.DOCTOR and fu.doctor_id != doc_id:
+        raise HTTPException(status_code=403, detail="Not authorized to update this follow-up.")
+    
+    if update_data.status:
+        fu.status = update_data.status.upper()
+    if update_data.plan_details:
+        fu.plan_details = update_data.plan_details
+    if update_data.completed_date:
+        fu.completed_date = datetime.strptime(update_data.completed_date, "%Y-%m-%d")
+        fu.status = "COMPLETED"
+    elif update_data.status and update_data.status.upper() == "COMPLETED":
+        fu.completed_date = datetime.utcnow()
+    
+    db.commit()
+    db.refresh(fu)
+    
+    return {
+        "message": "Follow-up updated.",
+        "follow_up": {
+            "id": fu.id,
+            "patient_id": fu.patient_id,
+            "patient_name": fu.patient.user.full_name,
+            "doctor_id": fu.doctor_id,
+            "target_date": fu.target_date.strftime("%Y-%m-%d"),
+            "priority": fu.priority.value if fu.priority else "ROUTINE",
+            "plan_details": fu.plan_details,
+            "status": fu.status,
+            "completed_date": fu.completed_date.strftime("%Y-%m-%d") if fu.completed_date else None
+        }
+    }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { GitMerge, RefreshCw, Loader2, AlertCircle, History, Clock } from 'lucide-react';
+import { GitMerge, RefreshCw, Loader2, AlertCircle, History, Clock, User } from 'lucide-react';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import DisclaimerBadge from '../../components/DisclaimerBadge';
@@ -7,16 +7,42 @@ import OrchestrationCard from '../../components/OrchestrationCard';
 
 export default function OrchestrationView() {
   const { user } = useAuth();
+  const isClinician = user?.role === 'DOCTOR' || user?.role === 'ADMIN';
+  const [patients, setPatients] = useState([]);
+  const [selectedPatientId, setSelectedPatientId] = useState(user?.patient_profile_id || '');
   const [orchestration, setOrchestration] = useState(null);
   const [historyList, setHistoryList] = useState([]);
   const [symptomsInput, setSymptomsInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
 
-  const fetchLatestOrch = async () => {
+  useEffect(() => {
+    if (!isClinician && user?.patient_profile_id) {
+      setSelectedPatientId(user.patient_profile_id);
+    }
+  }, [user, isClinician]);
+
+  useEffect(() => {
+    const loadPatients = async () => {
+      if (isClinician) {
+        try {
+          const res = await api.get('/doctors/patients');
+          setPatients(res.data || []);
+          if (res.data?.length > 0 && !selectedPatientId) {
+            setSelectedPatientId(res.data[0].patient_id);
+          }
+        } catch (err) {
+          console.error("Failed to fetch patients:", err);
+          setLoading(false);
+        }
+      }
+    };
+    loadPatients();
+  }, [isClinician]);
+
+  const fetchLatestOrch = async (patientId) => {
+    setLoading(true);
     try {
-      const patientId = user?.patient_profile_id;
-      
       if (!patientId) {
         setLoading(false);
         return;
@@ -24,7 +50,7 @@ export default function OrchestrationView() {
 
       // Fetch history list
       try {
-        const resList = await api.get('/orchestration/');
+        const resList = await api.get('/orchestration/', { params: { patient_id: patientId } });
         setHistoryList(resList.data || []);
       } catch (err) {
         console.warn("Could not fetch orchestration history:", err);
@@ -35,6 +61,7 @@ export default function OrchestrationView() {
         const res = await api.get(`/orchestration/patient/${patientId}/latest`);
         setOrchestration(res.data);
       } catch (err) {
+        setOrchestration(null);
         console.warn("Could not fetch latest orchestration:", err);
       }
     } catch (err) {
@@ -45,8 +72,12 @@ export default function OrchestrationView() {
   };
 
   useEffect(() => {
-    fetchLatestOrch();
-  }, [user]);
+    if (selectedPatientId) {
+      fetchLatestOrch(selectedPatientId);
+    } else if (!isClinician && user) {
+      setLoading(false);
+    }
+  }, [selectedPatientId, isClinician, user]);
 
   const handleSelectBrief = async (briefId) => {
     setLoading(true);
@@ -61,22 +92,22 @@ export default function OrchestrationView() {
   };
 
   const handleRunOrchestration = async () => {
-    const patientId = user?.patient_profile_id;
+    const patientId = selectedPatientId || user?.patient_profile_id;
     if (!patientId) {
-      alert("Patient profile not found. Please contact support.");
+      alert("Patient profile not found. Please select a patient first.");
       return;
     }
 
     setRunning(true);
     try {
       const res = await api.post('/orchestration/run', {
-        patient_id: patientId,
+        patient_id: parseInt(patientId),
         notes: symptomsInput || "Patient clinical orchestration review."
       });
       const resDetail = await api.get(`/orchestration/${res.data.orchestration_id}`);
       setOrchestration(resDetail.data);
       setSymptomsInput('');
-      const resList = await api.get('/orchestration/');
+      const resList = await api.get('/orchestration/', { params: { patient_id: patientId } });
       setHistoryList(resList.data || []);
     } catch (err) {
       console.error("Orchestration error:", err);
@@ -110,6 +141,26 @@ export default function OrchestrationView() {
       </div>
 
       <DisclaimerBadge variant="compact" />
+
+      {isClinician && (
+        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <User className="w-4 h-4 text-blue-600" />
+            <span>Patient Case Selection:</span>
+          </div>
+          <select
+            value={selectedPatientId}
+            onChange={(e) => setSelectedPatientId(e.target.value)}
+            className="text-xs font-semibold px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 focus:ring-2 focus:ring-blue-500 min-w-[260px]"
+          >
+            {patients.map((p) => (
+              <option key={p.patient_id} value={p.patient_id}>
+                {p.full_name} (ID #{p.patient_id} • {p.current_risk_tier})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Trigger Option with Symptoms */}
       <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs space-y-3">
@@ -169,7 +220,11 @@ export default function OrchestrationView() {
           Loading clinical synthesis brief...
         </div>
       ) : orchestration ? (
-        <OrchestrationCard orchestration={orchestration} isDoctorView={false} />
+        <OrchestrationCard
+          orchestration={orchestration}
+          isDoctorView={isClinician}
+          onSignOffSuccess={() => fetchLatestOrch(selectedPatientId)}
+        />
       ) : (
         <div className="bg-white rounded-xl p-12 text-center text-xs text-slate-500 border border-slate-200 shadow-xs">
           No clinical brief available yet. Click "Generate Updated Brief" above to compile your records.

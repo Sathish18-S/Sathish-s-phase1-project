@@ -1,0 +1,26 @@
+{
+  "model_name": "Chest X-Ray Pneumonia Classifier",
+  "version": "ResNet18-Pneumonia-v2.0.0",
+  "dataset": "Real Chest X-Ray Pneumonia Dataset (Balanced Subset: Train: 300, Val: 80, Test: 160) - Kermany et al.",
+  "features": [
+    "Pulmonary Radiograph Parenchyma",
+    "Grad-CAM Activation Maps"
+  ],
+  "accuracy": 0.9625,
+  "precision": 0.9625,
+  "recall": 0.975,
+  "sensitivity": 0.975,
+  "specificity": 0.95,
+  "f1_score": 0.9688,
+  "roc_auc": 0.9969,
+  "confusion_matrix": [
+    [
+      38,
+      2
+    ],
+    [
+      1,
+      39
+    ]
+  ]
+}

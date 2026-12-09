@@ -77,13 +77,13 @@ async def upload_medical_report(
     log_audit_event(
         db, action="REPORT_UPLOAD", resource_type="MedicalReport",
         resource_id=str(report.id), user=current_user,
-        details={"filename": file.filename, "extracted_labs": agent_summary["total_parameters_extracted"]}
+        details={"filename": file.filename, "extracted_labs": agent_summary["total_parameters_extracted"], "extracted_meds": len(agent_summary.get("extracted_medications", []))}
     )
 
     send_notification(
         db, user_id=current_user.id,
         title="Medical Report Analyzed",
-        message=f"Report '{title}' analyzed. {agent_summary['total_parameters_extracted']} biomarkers extracted.",
+        message=f"Report '{title}' analyzed. {agent_summary['total_parameters_extracted']} biomarkers, {len(agent_summary.get('extracted_medications', []))} medications extracted.",
         category="REPORT",
         link=f"/reports/{report.id}"
     )
@@ -135,6 +135,10 @@ def get_report_detail(
     report = db.query(MedicalReport).filter(MedicalReport.id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Medical report not found.")
+
+    if current_user.role == UserRole.PATIENT:
+        if not current_user.patient_profile or report.patient_id != current_user.patient_profile.id:
+            raise HTTPException(status_code=403, detail="Not authorized to view this report.")
 
     return {
         "id": report.id,

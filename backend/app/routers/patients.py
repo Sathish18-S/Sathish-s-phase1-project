@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List, Dict, Any
+from datetime import datetime
 
 from app.database import get_db
-from app.models import User, UserRole, PatientProfile, LabResult, Prediction, MedicalReport, Prescription, Appointment
+from app.models import User, UserRole, PatientProfile, LabResult, Prediction, MedicalReport, Prescription, Appointment, FollowUp, FollowUpPriority
 from app.schemas import PatientProfileUpdate
 from app.security import get_current_user, require_role
 
@@ -160,3 +161,35 @@ def get_patient_overview(
             } for p in recent_predictions
         ]
     }
+
+@router.get("/follow-ups")
+def get_my_follow_ups(
+    current_user: User = Depends(require_role([UserRole.PATIENT])),
+    db: Session = Depends(get_db)
+):
+    """Retrieves follow-up appointments for the current patient."""
+    profile = current_user.patient_profile
+    if not profile:
+        raise HTTPException(status_code=404, detail="Patient profile not found.")
+    
+    follow_ups = (
+        db.query(FollowUp)
+        .filter(FollowUp.patient_id == profile.id)
+        .order_by(FollowUp.target_date.asc())
+        .all()
+    )
+    
+    return [
+        {
+            "id": fu.id,
+            "patient_id": fu.patient_id,
+            "doctor_id": fu.doctor_id,
+            "doctor_name": fu.doctor.user.full_name if fu.doctor else "Unassigned",
+            "target_date": fu.target_date.strftime("%Y-%m-%d"),
+            "priority": fu.priority.value if fu.priority else "ROUTINE",
+            "plan_details": fu.plan_details,
+            "status": fu.status,
+            "completed_date": fu.completed_date.strftime("%Y-%m-%d") if fu.completed_date else None,
+            "created_at": fu.created_at.strftime("%Y-%m-%d %H:%M")
+        } for fu in follow_ups
+    ]

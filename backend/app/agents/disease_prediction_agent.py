@@ -2,6 +2,7 @@ import os
 import joblib
 import json
 import numpy as np
+import pandas as pd
 from typing import Dict, Any
 from app.config import settings
 
@@ -56,7 +57,7 @@ class DiseasePredictionAgent:
             val = features.get(feat, 0.0)
             vec.append(float(val))
 
-        X = np.array([vec])
+        X = pd.DataFrame([vec], columns=expected_features) if expected_features else np.array([vec])
         X_scaled = scaler.transform(X)
         
         prob = float(model.predict_proba(X_scaled)[0, 1])

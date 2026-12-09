@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     PatientProfile, MedicalReport, LabResult, MedicalImage, 
-    Prediction, Prescription, ClinicalOrchestration, ReviewStatus
+    Prediction, Prescription, ClinicalOrchestration, ReviewStatus,
+    ClinicalNote, FollowUp, FollowUpPriority
 )
 from app.agents.patient_intake_agent import PatientIntakeAgent
 from app.agents.symptom_analysis_agent import SymptomAnalysisAgent
@@ -29,12 +30,164 @@ class ClinicalOrchestrationAgent:
     """
     def __init__(self):
         self.name = "ClinicalOrchestrationAgent"
-        self.version = "1.0.0"
+        self.version = "2.0.0"
         self.intake_agent = PatientIntakeAgent()
         self.symptom_agent = SymptomAnalysisAgent()
         self.treatment_agent = TreatmentSupportAgent()
         self.interaction_agent = DrugInteractionAgent()
         self.followup_agent = FollowUpAgent()
+
+    def _generate_soap_draft(self, 
+                            patient, user,
+                            intake_res: Dict,
+                            symptom_res: Dict,
+                            abnormal_labs_list: List,
+                            predictions_summary: List,
+                            imaging_summary: Optional[Dict],
+                            interaction_res: Dict,
+                            treatment_res: Dict,
+                            followup_res: Dict,
+                            overall_risk: str,
+                            risk_factors: List[str]) -> Dict[str, str]:
+        """Generate structured SOAP note draft from orchestration data."""
+        
+        # SUBJECTIVE
+        subjective_parts = []
+        subjective_parts.append(f"Patient: {user.full_name}, {patient.gender or 'Unknown gender'}, DOB: {patient.date_of_birth or 'Unknown'}")
+        subjective_parts.append(f"Chief Complaint: {symptom_res.get('extracted_symptoms', ['Clinical review'])[0] if symptom_res.get('extracted_symptoms') else 'Routine clinical review'}")
+        
+        # History of present illness from symptoms
+        if symptom_res.get('extracted_symptoms'):
+            subjective_parts.append(f"History of Present Illness: Patient reports {', '.join(symptom_res['extracted_symptoms'])}.")
+        
+        # Relevant history from intake
+        if patient.medical_history_summary:
+            subjective_parts.append(f"Past Medical History: {patient.medical_history_summary}")
+        
+        # Allergies
+        if patient.allergies:
+            subjective_parts.append(f"Allergies: {patient.allergies}")
+        
+        # Current medications from interaction check
+        meds = interaction_res.get('medications_list', [])
+        if meds:
+            subjective_parts.append(f"Current Medications: {', '.join(meds)}")
+        
+        subjective = "\n\n".join(subjective_parts)
+        
+        # OBJECTIVE
+        objective_parts = []
+        
+        # Vitals (from intake if available)
+        if patient.height and patient.weight:
+            bmi = round(patient.weight / ((patient.height/100) ** 2), 1)
+            objective_parts.append(f"Vitals: Height {patient.height}cm, Weight {patient.weight}kg, BMI {bmi}")
+        
+        # Abnormal labs
+        if abnormal_labs_list:
+            objective_parts.append("Laboratory Findings:")
+            for lab in abnormal_labs_list:
+                objective_parts.append(f"  - {lab['parameter_name']}: {lab['measured_value']} {lab['unit']} (Ref: {lab.get('reference_min', '')}-{lab.get('reference_max', '')}) [{lab['interpretation']}]")
+        
+        # Disease predictions
+        if predictions_summary:
+            objective_parts.append("AI Risk Predictions:")
+            for pred in predictions_summary:
+                objective_parts.append(f"  - {pred['model_name']}: {pred['label']} ({pred['probability']*100:.1f}% probability, {pred['urgency']} urgency)")
+        
+        # Imaging
+        if imaging_summary:
+            objective_parts.append(f"Imaging: {imaging_summary.get('finding', 'Chest X-Ray')} - {imaging_summary.get('probability', 0)*100:.1f}% probability ({imaging_summary.get('urgency', 'ROUTINE')} urgency)")
+        
+        # Drug interactions
+        if interaction_res.get('interactions'):
+            objective_parts.append("Drug Interaction Alerts:")
+            for inter in interaction_res['interactions']:
+                objective_parts.append(f"  - {inter['drug_a']} + {inter['drug_b']}: {inter['severity']} - {inter['clinical_recommendation']}")
+        
+        if interaction_res.get('allergy_warnings'):
+            objective_parts.append("Allergy Warnings:")
+            for warn in interaction_res['allergy_warnings']:
+                objective_parts.append(f"  - {warn['message']}")
+        
+        if interaction_res.get('renal_warnings'):
+            objective_parts.append("Renal Safety Warnings:")
+            for warn in interaction_res['renal_warnings']:
+                objective_parts.append(f"  - {warn['message']}")
+        
+        objective = "\n\n".join(objective_parts) if objective_parts else "No abnormal objective findings."
+        
+        # ASSESSMENT
+        assessment_parts = []
+        assessment_parts.append(f"Overall Risk Stratification: {overall_risk}")
+        assessment_parts.append(f"Key Risk Drivers: {'; '.join(risk_factors) if risk_factors else 'No significant risk factors identified'}")
+        
+        # Clinical impressions from predictions
+        high_risk_preds = [p for p in predictions_summary if p['probability'] >= 0.7]
+        if high_risk_preds:
+            assessment_parts.append("High-Probability AI Predictions:")
+            for pred in high_risk_preds:
+                assessment_parts.append(f"  - {pred['model_name']}: {pred['label']} ({pred['probability']*100:.1f}%)")
+        
+        if imaging_summary and "Pneumonia" in imaging_summary.get('finding', ''):
+            assessment_parts.append("Radiographic evidence of pneumonia.")
+        
+        if interaction_res.get('safety_status') in ['CRITICAL_INTERACTION_FLAGGED', 'MAJOR_WARNING']:
+            assessment_parts.append("Significant drug-drug interaction(s) requiring medication review.")
+        
+        if interaction_res.get('allergy_warnings'):
+            assessment_parts.append("Documented allergy conflicts with current medications.")
+        
+        if interaction_res.get('renal_warnings'):
+            assessment_parts.append("Renal impairment with nephrotoxic medications - dose adjustment/monitoring needed.")
+        
+        assessment = "\n\n".join(assessment_parts)
+        
+        # PLAN
+        plan_parts = []
+        plan_parts.append("1. PHYSICIAN REVIEW REQUIRED: This AI-generated draft must be reviewed and signed by attending physician.")
+        
+        # Treatment guidelines
+        if treatment_res.get('first_line_considerations'):
+            plan_parts.append("2. Evidence-Based Treatment Considerations:")
+            for i, tx in enumerate(treatment_res['first_line_considerations'][:3], 1):
+                plan_parts.append(f"   {i}. {tx}")
+        
+        # Drug interaction management
+        if interaction_res.get('interactions'):
+            plan_parts.append("3. Medication Safety Actions:")
+            for inter in interaction_res['interactions'][:3]:
+                plan_parts.append(f"   - {inter['clinical_recommendation']}")
+        
+        # Allergy management
+        if interaction_res.get('allergy_warnings'):
+            plan_parts.append("4. Allergy Management:")
+            for warn in interaction_res['allergy_warnings']:
+                plan_parts.append(f"   - {warn['message']}")
+        
+        # Renal management
+        if interaction_res.get('renal_warnings'):
+            plan_parts.append("5. Renal Safety Actions:")
+            for warn in interaction_res['renal_warnings']:
+                plan_parts.append(f"   - {warn['message']}")
+        
+        # Follow-up plan
+        if followup_res.get('suggested_actions'):
+            plan_parts.append("6. Follow-Up Plan:")
+            for i, action in enumerate(followup_res['suggested_actions'], 1):
+                plan_parts.append(f"   {i}. {action}")
+        
+        # Monitoring
+        plan_parts.append("7. Monitoring: Repeat relevant labs and clinical assessment per follow-up timeline.")
+        
+        plan = "\n\n".join(plan_parts)
+        
+        return {
+            "subjective": subjective,
+            "objective": objective,
+            "assessment": assessment,
+            "plan": plan
+        }
 
     def orchestrate_patient_case(
         self,
@@ -122,7 +275,7 @@ class ClinicalOrchestrationAgent:
             .all()
         )
         med_names = [p.medication_name for p in active_prescriptions]
-        interaction_res = self.interaction_agent.check_interactions(med_names)
+        interaction_res = self.interaction_agent.check_interactions(med_names, db=db, patient_id=patient_id)
 
         # 7. Overall Risk Stratification & Cross-Modal Correlation
         risk_score = 0
@@ -184,7 +337,14 @@ class ClinicalOrchestrationAgent:
             recent_xray_findings={"is_pneumonia": "Pneumonia" in (imaging_summary.get("finding", "") if imaging_summary else "")}
         )
 
-        # 10. Generate Master Executive Summary
+        # 10. Generate Structured SOAP Draft
+        soap_draft = self._generate_soap_draft(
+            patient, user, intake_res, symptom_res, abnormal_labs_list,
+            predictions_summary, imaging_summary, interaction_res,
+            treatment_res, followup_res, overall_risk, risk_factors
+        )
+
+        # 11. Generate Master Executive Summary
         exec_summary = (
             f"COIS MULTIMODAL CLINICAL ORCHESTRATION BRIEF (Risk Level: {overall_risk})\n\n"
             f"Patient {user.full_name} ({patient.gender or 'Age N/A'}) evaluated across {len(recent_labs)} lab values, "
@@ -208,6 +368,7 @@ class ClinicalOrchestrationAgent:
             drug_interactions_flagged=interaction_res.get("interactions", []),
             evidence_based_treatment_options=treatment_res.get("first_line_considerations", []),
             follow_up_recommendations=followup_res.get("suggested_actions", []),
+            soap_draft=soap_draft,  # Store SOAP draft
             doctor_review_status=ReviewStatus.PENDING,
             created_at=datetime.utcnow()
         )

@@ -1,15 +1,43 @@
-import React, { useState } from 'react';
-import { UploadCloud, FileText, CheckCircle2, AlertCircle, ArrowRight, Loader2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { UploadCloud, FileText, CheckCircle2, AlertCircle, ArrowRight, Loader2, User } from 'lucide-react';
 import api from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 import DisclaimerBadge from '../../components/DisclaimerBadge';
 
 export default function UploadReport() {
+  const { user } = useAuth();
+  const isClinician = user?.role === 'DOCTOR' || user?.role === 'ADMIN';
   const [title, setTitle] = useState('');
   const [reportType, setReportType] = useState('LAB_PANEL');
   const [file, setFile] = useState(null);
+  const [patients, setPatients] = useState([]);
+  const [selectedPatientId, setSelectedPatientId] = useState(user?.patient_profile_id || '');
   const [loading, setLoading] = useState(false);
   const [analysisResult, setAnalysisResult] = useState(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isClinician && user?.patient_profile_id) {
+      setSelectedPatientId(user.patient_profile_id);
+    }
+  }, [user, isClinician]);
+
+  useEffect(() => {
+    const loadPatients = async () => {
+      if (isClinician) {
+        try {
+          const res = await api.get('/doctors/patients');
+          setPatients(res.data || []);
+          if (res.data?.length > 0 && !selectedPatientId) {
+            setSelectedPatientId(res.data[0].patient_id);
+          }
+        } catch (err) {
+          console.error("Failed to fetch patients:", err);
+        }
+      }
+    };
+    loadPatients();
+  }, [isClinician]);
 
   const handleFileChange = (e) => {
     if (e.target.files && e.target.files[0]) {
@@ -27,6 +55,11 @@ export default function UploadReport() {
       return;
     }
 
+    if (isClinician && !selectedPatientId) {
+      setError('Please select a target patient record.');
+      return;
+    }
+
     setLoading(true);
     setError('');
     setAnalysisResult(null);
@@ -35,6 +68,9 @@ export default function UploadReport() {
     formData.append('file', file);
     formData.append('title', title || 'Clinical Laboratory Panel');
     formData.append('report_type', reportType);
+    if (isClinician && selectedPatientId) {
+      formData.append('patient_id', selectedPatientId);
+    }
 
     try {
       const res = await api.post('/reports/upload', formData, {
@@ -74,6 +110,26 @@ export default function UploadReport() {
 
       {/* Upload Form */}
       <form onSubmit={handleUpload} className="bg-white rounded-xl p-6 border border-slate-200 shadow-xs space-y-5">
+        {isClinician && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
+              <User className="w-3.5 h-3.5 text-blue-600" />
+              Target Patient Record
+            </label>
+            <select
+              value={selectedPatientId}
+              onChange={(e) => setSelectedPatientId(e.target.value)}
+              className="w-full text-xs px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {patients.map((p) => (
+                <option key={p.patient_id} value={p.patient_id}>
+                  {p.full_name} (ID #{p.patient_id} • {p.current_risk_tier})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">

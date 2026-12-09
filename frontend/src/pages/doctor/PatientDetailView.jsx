@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   User, FileText, Activity, Pill, GitMerge, FilePlus2,
-  Calendar, ArrowLeft, Plus, CheckCircle2, AlertTriangle, Loader2
+  Calendar, ArrowLeft, Plus, CheckCircle2, AlertTriangle, Loader2,
+  CalendarClock, ShieldCheck, AlertCircle, Edit2
 } from 'lucide-react';
 import api from '../../api/client';
 import DisclaimerBadge from '../../components/DisclaimerBadge';
@@ -11,6 +12,7 @@ import OrchestrationCard from '../../components/OrchestrationCard';
 export default function PatientDetailView() {
   const { id } = useParams();
   const [patientData, setPatientData] = useState(null);
+  const [followUps, setFollowUps] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showNoteModal, setShowNoteModal] = useState(false);
   const [selectedOrchModal, setSelectedOrchModal] = useState(null);
@@ -23,11 +25,17 @@ export default function PatientDetailView() {
   });
   const [submittingNote, setSubmittingNote] = useState(false);
   const [orchestrating, setOrchestrating] = useState(false);
+  const [editingFollowUp, setEditingFollowUp] = useState(null);
+  const [fuForm, setFuForm] = useState({ status: '', plan_details: '', completed_date: '' });
 
   const fetchChart = async () => {
     try {
       const res = await api.get(`/doctors/patients/${id}`);
       setPatientData(res.data);
+      
+      // Fetch follow-ups for this patient
+      const resFU = await api.get(`/doctors/follow-ups?patient_id=${id}`);
+      setFollowUps(resFU.data || []);
     } catch (err) {
       console.error("Error fetching patient chart:", err);
     } finally {
@@ -89,6 +97,48 @@ export default function PatientDetailView() {
       alert("Failed to load brief.");
     } finally {
       setLoadingOrchDetail(false);
+    }
+  };
+
+  const handleEditFollowUp = (fu) => {
+    setEditingFollowUp(fu);
+    setFuForm({
+      status: fu.status,
+      plan_details: fu.plan_details,
+      completed_date: fu.completed_date || ''
+    });
+  };
+
+  const handleSaveFollowUp = async (fuId) => {
+    try {
+      await api.put(`/doctors/follow-ups/${fuId}`, {
+        status: fuForm.status,
+        plan_details: fuForm.plan_details,
+        completed_date: fuForm.completed_date
+      });
+      setEditingFollowUp(null);
+      fetchChart();
+    } catch (err) {
+      console.error("Error updating follow-up:", err);
+      alert("Failed to update follow-up.");
+    }
+  };
+
+  const getPriorityColor = (priority) => {
+    switch (priority) {
+      case 'URGENT': return 'text-red-600 bg-red-50 border-red-200';
+      case 'HIGH': return 'text-amber-700 bg-amber-50 border-amber-200';
+      case 'ROUTINE': return 'text-blue-600 bg-blue-50 border-blue-200';
+      default: return 'text-slate-600 bg-slate-50 border-slate-200';
+    }
+  };
+
+  const getStatusColor = (status) => {
+    switch (status) {
+      case 'COMPLETED': return 'text-emerald-700 bg-emerald-50 border-emerald-200';
+      case 'PENDING': return 'text-blue-700 bg-blue-50 border-blue-200';
+      case 'CANCELLED': return 'text-slate-600 bg-slate-50 border-slate-200';
+      default: return 'text-slate-600 bg-slate-50 border-slate-200';
     }
   };
 
@@ -243,7 +293,7 @@ export default function PatientDetailView() {
           </div>
         </div>
 
-        {/* Right 5 Cols: Clinical Notes & Past Orchestrations */}
+        {/* Right 5 Cols: Clinical Notes, Orchestrations & Follow-Ups */}
         <div className="lg:col-span-5 space-y-6">
           {/* Clinical SOAP Notes */}
           <div className="bg-white rounded-xl p-6 border border-slate-200 shadow-xs space-y-4">
@@ -323,6 +373,136 @@ export default function PatientDetailView() {
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* Follow-Up & Adherence Panel */}
+          <div className="bg-white rounded-xl p-6 border border-slate-200 shadow-xs space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                <CalendarClock className="w-4 h-4 text-purple-600" />
+                Follow-Up & Adherence Monitoring
+              </h3>
+              <button
+                className="text-xs font-semibold text-purple-600 hover:underline flex items-center gap-1"
+                onClick={() => setEditingFollowUp({ patient_id: parseInt(id), priority: 'ROUTINE', plan_details: '', status: 'PENDING' })}
+              >
+                <Plus className="w-3.5 h-3.5" /> Schedule
+              </button>
+            </div>
+
+            {followUps.length === 0 ? (
+              <div className="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-slate-200">
+                No follow-up appointments scheduled.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-80 overflow-y-auto">
+                {followUps.map((fu) => (
+                  <div key={fu.id} className="p-3 rounded-lg border bg-white">
+                    {editingFollowUp?.id === fu.id ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span className={`font-bold px-2 py-0.5 rounded-full ${getPriorityColor(fu.priority)}`}>
+                            {fu.priority}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-2">
+                          <textarea
+                            value={fuForm.plan_details}
+                            onChange={(e) => setFuForm({ ...fuForm, plan_details: e.target.value })}
+                            placeholder="Follow-up plan details..."
+                            rows={2}
+                            className="w-full p-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-sans"
+                          />
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={fuForm.status}
+                              onChange={(e) => setFuForm({ ...fuForm, status: e.target.value })}
+                              className="flex-1 p-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                            >
+                              <option value="PENDING">PENDING</option>
+                              <option value="COMPLETED">COMPLETED</option>
+                              <option value="CANCELLED">CANCELLED</option>
+                            </select>
+                            <input
+                              type="date"
+                              value={fuForm.completed_date}
+                              onChange={(e) => setFuForm({ ...fuForm, completed_date: e.target.value })}
+                              className="px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                            />
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              onClick={() => setEditingFollowUp(null)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              onClick={() => handleSaveFollowUp(fu.id)}
+                              className="px-3 py-1.5 text-xs font-bold bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5 text-xs">
+                              <span className={`font-bold px-2 py-0.5 rounded-full ${getPriorityColor(fu.priority)}`}>
+                                {fu.priority}
+                              </span>
+                              <span className={`font-medium px-2 py-0.5 rounded-full ${getStatusColor(fu.status)}`}>
+                                {fu.status}
+                              </span>
+                            </div>
+                            <p className="font-semibold text-slate-900 mt-1 truncate">{fu.plan_details}</p>
+                            <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
+                              <CalendarClock className="w-3 h-3" />
+                              <span>Due: {fu.target_date}</span>
+                              <span className="text-slate-300">•</span>
+                              <span>Dr. {fu.doctor_name}</span>
+                              {fu.completed_date && (
+                                <>
+                                  <span className="text-slate-300">•</span>
+                                  <span className="text-emerald-700 font-medium">Completed: {fu.completed_date}</span>
+                                </>
+                              )}
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => handleEditFollowUp(fu)}
+                            className="p-1.5 text-slate-400 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition"
+                            title="Edit follow-up"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {fu.status !== 'COMPLETED' && (
+                          <div className="mt-2 pt-2 border-t border-slate-100">
+                            <p className="text-[11px] text-slate-500 mb-1.5 flex items-center gap-1">
+                              <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                              Adherence Check: Verify patient completed recommended actions
+                            </p>
+                            <button
+                              onClick={() => {
+                                setFuForm({ ...fuForm, status: 'COMPLETED', completed_date: new Date().toISOString().split('T')[0] });
+                                handleSaveFollowUp(fu.id);
+                              }}
+                              className="w-full text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition"
+                            >
+                              Mark Complete
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
