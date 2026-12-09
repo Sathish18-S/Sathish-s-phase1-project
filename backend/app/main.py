@@ -1,25 +1,78 @@
 import os
+import structlog
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from prometheus_client import Counter, Histogram, generate_latest
+from prometheus_client.openmetrics.exposition import CONTENT_TYPE_LATEST
+from starlette.responses import Response
 
 from app.config import settings
-from app.database import engine, Base
+from app.database import init_db, close_db, Base, sync_engine
 from app.routers import (
     auth, patients, doctors, reports, ai, orchestration, appointments, notifications, admin, monitoring
 )
 
-# Ensure all database tables exist
-Base.metadata.create_all(bind=engine)
+# Structured logging
+structlog.configure(
+    processors=[
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.JSONRenderer()
+    ],
+    wrapper_class=structlog.make_filtering_bound_logger(20),  # INFO level
+    context_class=dict,
+    logger_factory=structlog.PrintLoggerFactory(),
+    cache_logger_on_first_use=True,
+)
+
+logger = structlog.get_logger()
+
+# Prometheus metrics
+REQUEST_COUNT = Counter('http_requests_total', 'Total HTTP requests', ['method', 'endpoint', 'status'])
+REQUEST_LATENCY = Histogram('http_request_duration_seconds', 'HTTP request latency', ['endpoint'])
+
+# Rate limiter - use memory storage if Redis unavailable
+import redis
+try:
+    redis_client = redis.from_url(settings.REDIS_URL)
+    redis_client.ping()
+    limiter = Limiter(key_func=get_remote_address, storage_uri=settings.REDIS_URL)
+except Exception:
+    # Fallback to in-memory storage for development/testing
+    limiter = Limiter(key_func=get_remote_address)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    logger.info("Starting COIS application", version=settings.VERSION)
+    await init_db()
+    logger.info("Database initialized")
+    yield
+    # Shutdown
+    logger.info("Shutting down COIS application")
+    await close_db()
+    logger.info("Database connections closed")
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     description="COIS: AI-Powered Multi-Agent Clinical Decision-Support Web Platform",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan,
 )
+
+# Rate limiting
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # CORS Configuration
 app.add_middleware(
@@ -30,7 +83,37 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount uploads directory for static media (chest radiographs, Grad-CAM heatmaps)
+# Prometheus metrics endpoint
+@app.get("/metrics")
+async def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+# Request logging and metrics middleware
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    import time
+    start_time = time.time()
+    
+    response = await call_next(request)
+    
+    duration = time.time() - start_time
+    REQUEST_COUNT.labels(
+        method=request.method,
+        endpoint=request.url.path,
+        status=response.status_code
+    ).inc()
+    REQUEST_LATENCY.labels(endpoint=request.url.path).observe(duration)
+    
+    logger.info(
+        "http_request",
+        method=request.method,
+        path=request.url.path,
+        status_code=response.status_code,
+        duration_ms=round(duration * 1000, 2),
+    )
+    return response
+
+# Mount uploads directory for static media
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
@@ -47,12 +130,16 @@ app.include_router(notifications.router, prefix=prefix)
 app.include_router(admin.router, prefix=prefix)
 app.include_router(monitoring.router, prefix=prefix)
 
+
 @app.get("/health")
-def health_check():
+@limiter.limit("60/minute")
+def health_check(request: Request):
     return {"status": "healthy", "version": settings.VERSION}
 
+
 @app.get("/api")
-def api_root():
+@limiter.limit("60/minute")
+def api_root(request: Request):
     return {
         "system": settings.PROJECT_NAME,
         "version": settings.VERSION,
@@ -83,18 +170,9 @@ async def serve_spa(full_path: str, request: Request):
             "status": "ONLINE",
             "docs": "/docs"
         }
-
-    if os.path.exists(frontend_dist):
-        file_path = os.path.join(frontend_dist, full_path)
-        if full_path and os.path.exists(file_path) and os.path.isfile(file_path):
-            return FileResponse(file_path)
-        index_html = os.path.join(frontend_dist, "index.html")
-        if os.path.exists(index_html):
-            return FileResponse(index_html)
-            
-    return {
-        "system": settings.PROJECT_NAME,
-        "version": settings.VERSION,
-        "status": "ONLINE",
-        "docs": "/docs"
-    }
+    
+    index_path = os.path.join(frontend_dist, "index.html")
+    if os.path.exists(index_path):
+        return FileResponse(index_path)
+    
+    raise HTTPException(status_code=404, detail="Frontend not built")
